@@ -7,7 +7,7 @@ using HarmonyLib;
 using UnityEngine;
 using BelowZeroDive;
 [BepInPlugin("local.divelink.qa","Dive Link QA","1.0")]
-public class DiveQA : BaseUnityPlugin
+public partial class DiveQA : BaseUnityPlugin
 {
  static string testRoot;
  static void StoragePath(ref string __0){__0=Path.Combine(testRoot,"saves");}
@@ -26,6 +26,7 @@ public class DiveQA : BaseUnityPlugin
         Logger.LogInfo("QA_AUDIO_NOSOUND");
   yield return new WaitForSecondsRealtime(4);
   Logger.LogInfo("QA_BEGIN");
+  if(Environment.GetEnvironmentVariable("DIVELINK_QA_CATALOG")=="1"){yield return Catalog();yield break;}
   var locker=CraftData.GetPrefabForTechTypeAsync(TechType.Locker,false);yield return locker;
   var quartz=CraftData.GetPrefabForTechTypeAsync(TechType.Quartz,false);yield return quartz;
   if(!locker.GetResult()||!quartz.GetResult())throw new Exception("missing prefabs");

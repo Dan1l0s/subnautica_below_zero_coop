@@ -1,0 +1,35 @@
+param([string]$TestDir,[array]$Jobs,[string]$Code,[string]$Tag,[int]$Timeout)
+$ErrorActionPreference='Stop'
+$running=@{}
+function Start-Client([string]$Role,[string]$Phase){
+    $dir=Join-Path $TestDir $Role
+    $env:DIVELINK_QA_RECOVERY=$Phase;$env:DIVELINK_QA_ROLE=$Role
+    $mode=if($Role -eq 'host'){'host'}else{'join'}
+    [IO.File]::WriteAllLines("$dir/BepInEx/config/DiveLinkLaunch.txt",@($mode,'127.0.0.1',$Code))
+    $p=Start-Process "$dir/SubnauticaZero.exe" -ArgumentList "-batchmode -nographics -noaudio -job-worker-count 4 -logFile $Tag-$Phase.log" -WorkingDirectory $dir -WindowStyle Hidden -PassThru
+    $running[$Role]=$p;$p.PriorityClass='BelowNormal'
+}
+function Wait-Signal([string]$Name){
+    $limit=[DateTime]::UtcNow.AddSeconds($Timeout)
+    while(!(Test-Path (Join-Path $TestDir $Name))){
+        foreach($role in $running.Keys){
+            $failure=Join-Path $TestDir "$role-failed"
+            if(Test-Path $failure){throw (Get-Content -LiteralPath $failure -Raw)}
+        }
+        foreach($p in $running.Values){if($p.HasExited){throw "Client exited while waiting for $Name"}}
+        if([DateTime]::UtcNow -gt $limit){throw "Missing $Name in $TestDir"}
+        Start-Sleep -Milliseconds 350
+    }
+}
+try{
+    foreach($job in $Jobs){if(!$job.proc.WaitForExit(30000)){throw 'Clean quit timed out'}}
+    Start-Client host reload
+    Wait-Signal host-reload-berth
+    Start-Client guest reload
+    Wait-Signal host-crash-now
+    $running.host.Kill();$running.host.WaitForExit();$running.Remove('host')
+    Wait-Signal guest-survived-host-crash
+    Start-Client host crash
+    Wait-Signal host-recovery-pass
+    Wait-Signal guest-recovery-pass
+}finally{foreach($p in $running.Values){if(!$p.HasExited){$p.Kill();$p.WaitForExit()}}}

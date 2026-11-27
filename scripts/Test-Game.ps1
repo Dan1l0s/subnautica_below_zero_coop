@@ -1,10 +1,13 @@
-﻿param([Parameter(Mandatory)][string]$GameDirectory,[switch]$Pair,[switch]$OtherVehicles,[switch]$Visible,[int]$TimeoutSeconds=150)
+﻿param([Parameter(Mandatory)][string]$GameDirectory,[switch]$Pair,[switch]$OtherVehicles,[switch]$Recovery,[switch]$Expedition,[switch]$Catalog,[switch]$ExistingBuild,[switch]$LinkNoise,[switch]$Visible,[int]$TimeoutSeconds=150)
 $ErrorActionPreference='Stop'
-if($OtherVehicles){$Pair=$true}
+if($OtherVehicles -or $Recovery -or $Expedition -or $LinkNoise){$Pair=$true}
 $repo=Split-Path $PSScriptRoot -Parent
-& "$repo/build.ps1" -GameDirectory $GameDirectory -CompileTests
+if(!$ExistingBuild){& "$repo/build.ps1" -GameDirectory $GameDirectory -CompileTests}
 $tag='DiveQA-'+[guid]::NewGuid().ToString('N').Substring(0,12)
 $test=New-Item -Type Directory -Path "$repo/build/$tag"
+$compiled=New-Item -Type Directory -Path "$test/compiled"
+Copy-Item "$repo/build/payload" $compiled -Recurse
+foreach($name in 'PairQA.dll','GameQA.dll','SilentAudio.dll'){Copy-Item "$repo/build/$name" $compiled}
 $roles=if($Pair){@('host','guest')}else{@('single')}
 $jobs=@()
 if($Visible){
@@ -43,6 +46,10 @@ function Set-TestWindow($job){
     }
 }
 try{
+    if($Recovery){$env:DIVELINK_QA_RECOVERY="new"}
+    if($LinkNoise){$env:DIVELINK_QA_NOISE="1"}
+    if($Catalog){$env:DIVELINK_QA_CATALOG="1"}
+    if($Expedition){$env:DIVELINK_QA_EXPEDITION="1"}
     $env:DIVELINK_QA_VEHICLES=if($OtherVehicles){'1'}else{'0'}
     $env:SteamAppId='848450';$env:SteamGameId='848450';$env:DIVELINK_QA_SIGNALS=$test.FullName
     $sessionCode=[guid]::NewGuid().ToString('N').Substring(0,16)
@@ -59,15 +66,15 @@ try{
         $dir=(New-Item -Type Directory -Path (Join-Path $test $role)).FullName
         foreach($n in 'MonoBleedingEdge','SubnauticaZero_Data'){New-Item -Type Junction -Path "$dir/$n" -Target (Join-Path $GameDirectory $n)|Out-Null}
         foreach($f in Get-ChildItem $GameDirectory -File|Where-Object Extension -in '.dll','.exe'){Copy-Item -LiteralPath $f.FullName -Destination $dir}
-        Copy-Item "$repo/build/payload/*" $dir -Recurse -Force
+        Copy-Item "$compiled/payload/*" $dir -Recurse -Force
         New-Item -Type Directory -Force "$dir/SNAppData/SavedGames","$dir/BepInEx/config"|Out-Null
         New-Item -Type Directory -Force "$dir/BepInEx/patchers"|Out-Null
-        Copy-Item "$repo/build/SilentAudio.dll" "$dir/BepInEx/patchers/"
+        Copy-Item "$compiled/SilentAudio.dll" "$dir/BepInEx/patchers/"
         if($Pair){
-            Copy-Item "$repo/build/PairQA.dll" "$dir/BepInEx/plugins/"
+            Copy-Item "$compiled/PairQA.dll" "$dir/BepInEx/plugins/"
             $mode=if($role -eq 'host'){'host'}else{'join'}
             [IO.File]::WriteAllLines("$dir/BepInEx/config/DiveLinkLaunch.txt",@($mode,'127.0.0.1',$sessionCode))
-        }else{Copy-Item "$repo/build/GameQA.dll" "$dir/BepInEx/plugins/"}
+        }else{Copy-Item "$compiled/GameQA.dll" "$dir/BepInEx/plugins/"}
         $display=if($Visible){"-screen-fullscreen 0 -screen-width $width -screen-height $height"}else{"-batchmode -nographics -noaudio"}
         $style=if($Visible){'Normal'}else{'Hidden'}
         $proc=Start-Process "$dir/SubnauticaZero.exe" -ArgumentList "$display -job-worker-count 4 -logFile $tag.log" -WorkingDirectory $dir -WindowStyle $style -PassThru
@@ -88,12 +95,14 @@ try{
         $done=0
         foreach($job in $jobs){
             Set-TestWindow $job
+            $failure=Join-Path $test.FullName "$($job.role)-failed"
+            if(Test-Path $failure){throw (Get-Content -LiteralPath $failure -Raw)}
             $log="$($job.dir)/BepInEx/LogOutput.log"
             $match=if($Pair){"$($job.role)-pass"}else{"QA_DONE_$($job.proc.Id)"}
             if(($Pair -and (Test-Path (Join-Path $test $match))) -or (!$Pair -and (Test-Path $log) -and (Select-String -LiteralPath $log -SimpleMatch -Pattern $match -Quiet))){$done++}
             elseif($job.proc.HasExited){throw "Test client exited: $($job.role)"}
         }
-        if($done -eq $jobs.Count){Write-Host "PASS $($test.FullName)";return}
+        if($done -eq $jobs.Count){if($Recovery){& "$PSScriptRoot/Restart-Clients.ps1" -TestDir $test.FullName -Jobs $jobs -Code $sessionCode -Tag $tag -Timeout $TimeoutSeconds};Write-Host "PASS $($test.FullName)";return}
     }while([DateTime]::UtcNow -lt $until)
     throw "Timed out. Logs: $($test.FullName)"
 }finally{
@@ -102,5 +111,5 @@ try{
     foreach($p in Get-CimInstance Win32_Process -Filter "Name='SubnauticaZero.exe'"){
         if($p.ExecutablePath -in $expected -and $p.CommandLine.Contains($tag)){Stop-Process -Id $p.ProcessId -Force}
     }
-    Remove-Item Env:DIVELINK_QA_ROLE,Env:DIVELINK_QA_SIGNALS,Env:DIVELINK_QA_WIDTH,Env:DIVELINK_QA_HEIGHT,Env:DIVELINK_QA_VEHICLES -ErrorAction SilentlyContinue
+    Remove-Item Env:DIVELINK_QA_ROLE,Env:DIVELINK_QA_SIGNALS,Env:DIVELINK_QA_WIDTH,Env:DIVELINK_QA_HEIGHT,Env:DIVELINK_QA_VEHICLES,Env:DIVELINK_QA_RECOVERY,Env:DIVELINK_QA_EXPEDITION,Env:DIVELINK_QA_CATALOG,Env:DIVELINK_QA_NOISE -ErrorAction SilentlyContinue
 }

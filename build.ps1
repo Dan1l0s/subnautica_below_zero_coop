@@ -39,13 +39,13 @@ $forms=@('/target:winexe','/r:System.IO.Compression.dll','/r:System.Windows.Form
 $launcher=Join-Path $buildRoot 'Launcher.exe'
 $shared=(Resolve-Path src/Launcher/Files.cs).Path
 Compile ($forms+@("/resource:$archive,payload","/out:$launcher",$shared,(Resolve-Path src/Launcher/Launcher.cs).Path))
-$setup=Join-Path (Resolve-Path artifacts) 'DiveLink-Setup-0.7.exe'
+$setup=Join-Path (Resolve-Path artifacts) 'DiveLink-Setup-0.8.exe'
 Compile ($forms+@("/resource:$launcher,launcher","/out:$setup",$shared,(Resolve-Path src/Launcher/Setup.cs).Path))
 if($CompileTests){
     Compile @('/target:library',"/out:$buildRoot/SilentAudio.dll","/r:$core/Mono.Cecil.dll",(Resolve-Path tests/SilentAudio.cs).Path)
     $gameRefs+=@("/r:$managed/FMODUnity.dll")
-    Compile (@('/noconfig','/nostdlib','/target:library',"/out:$buildRoot/GameQA.dll","/r:$plugin")+$gameRefs+@((Resolve-Path tests/GameQA.cs).Path))
-    Compile (@('/noconfig','/nostdlib','/target:library',"/out:$buildRoot/PairQA.dll","/r:$plugin")+$gameRefs+@((Resolve-Path tests/PairQA.cs).Path))
+    Compile (@('/noconfig','/nostdlib','/target:library',"/out:$buildRoot/GameQA.dll","/r:$plugin")+$gameRefs+@((Resolve-Path tests/GameQA.cs).Path,(Resolve-Path tests/CatalogQA.cs).Path))
+    Compile (@('/noconfig','/nostdlib','/target:library',"/out:$buildRoot/PairQA.dll","/r:$plugin")+$gameRefs+@((Resolve-Path tests/PairQA.cs).Path,(Resolve-Path tests/RecoveryQA.cs).Path,(Resolve-Path tests/LinkNoise.cs).Path))
     Compile @("/out:$buildRoot/NetCheck.exe",(Resolve-Path src/DiveLink/DiveLink.cs).Path,(Resolve-Path tests/NetCheck.cs).Path)
     $ledger=@('CargoStore','ItemData','SnapshotStream','GuestEscrow')|ForEach-Object {(Resolve-Path "src/DiveLink/$_.cs").Path}
     Compile (@("/out:$buildRoot/Tests.exe",(Resolve-Path tests/Tests.cs).Path)+$ledger)

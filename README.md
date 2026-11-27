@@ -20,8 +20,11 @@ Windows PowerShell или PowerShell 7, локальная Steam-копия Belo
 .\scripts\Test-Game.ps1 -GameDirectory 'D:\Steam\steamapps\common\SubnauticaZero'
 .\scripts\Test-Game.ps1 -GameDirectory 'D:\Steam\steamapps\common\SubnauticaZero' -Pair
 .\scripts\Test-Game.ps1 -GameDirectory 'D:\Steam\steamapps\common\SubnauticaZero' -OtherVehicles
+.\scripts\Test-Game.ps1 -GameDirectory 'D:\Steam\steamapps\common\SubnauticaZero' -Recovery
+.\scripts\Test-Game.ps1 -GameDirectory 'D:\Steam\steamapps\common\SubnauticaZero' -Expedition
+.\scripts\Test-Game.ps1 -GameDirectory 'D:\Steam\steamapps\common\SubnauticaZero' -Catalog -TimeoutSeconds 360
 ~~~
 
-Скрипты сборки и модульных тестов также принимают параметр -GameDirectory. Готовый файл появится в artifacts/DiveLink-Setup-0.7.exe. Запускайте сетевые тесты по очереди, поскольку они используют игровой порт. Игровые проверки создают отдельные временные каталоги в build и пишут туда журналы и тестовые сохранения.
+Скрипты сборки и модульных тестов также принимают параметр -GameDirectory. Готовый файл появится в artifacts/DiveLink-Setup-0.8.exe. Запускайте сетевые тесты по очереди, поскольку они используют игровой порт. Игровые проверки создают отдельные временные каталоги в build и пишут туда журналы и тестовые сохранения.
 
 По умолчанию тесты запускаются в фоне без графики и звука. Для наблюдения в двух окнах можно явно передать -Pair -Visible. Звук у тестовых клиентов отключён в обоих режимах.

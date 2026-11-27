@@ -30,7 +30,8 @@ namespace BelowZeroDive
         }
         public static bool Identifier(string id){Guid g;return id!=null && Guid.TryParseExact(id,"N",out g);}
         public static bool Mineral(string kind){return ItemData.Valid(kind);}
-        public static bool Plain(string kind){return Array.IndexOf(new[]{"Quartz","Titanium","Copper","Salt","Magnetite","Lithium","Diamond","Gold","Silver","Lead","Nickel","Kyanite","Sulphur","AluminumOxide","UraniniteCrystal","Glass","EnameledGlass","PlasteelIngot","TitaniumIngot","CopperWire","WiringKit","AdvancedWiringKit","ComputerChip","Silicone","Lubricant","Aerogel","FiberMesh","AramidFibers","HydrochloricAcid","Polyaniline","SyntheticFibers","Benzene","Magnesium","StalkerTooth","PrecursorIonCrystal","Knife","Fins","UltraGlideFins","Compass","ReinforcedDiveSuit","ReinforcedGloves","FireExtinguisherEmpty","FirstAidKit","Rebreather","SnowStalkerFur","CoralChunk","TableCoralSample","WaterPurificationTablet"},kind)>=0;}
+        static readonly HashSet<string> plain=new HashSet<string>(StringComparer.Ordinal){"Quartz","Titanium","Copper","Salt","Magnetite","Lithium","Diamond","Gold","Silver","Lead","Nickel","Kyanite","Sulphur","AluminumOxide","UraniniteCrystal","Glass","EnameledGlass","PlasteelIngot","TitaniumIngot","CopperWire","WiringKit","AdvancedWiringKit","ComputerChip","Silicone","Lubricant","Aerogel","FiberMesh","AramidFibers","HydrochloricAcid","Polyaniline","SyntheticFibers","Benzene","Magnesium","StalkerTooth","PrecursorIonCrystal","Knife","Fins","UltraGlideFins","Compass","ReinforcedDiveSuit","ReinforcedGloves","FireExtinguisherEmpty","FirstAidKit","Rebreather","SnowStalkerFur","CoralChunk","TableCoralSample","WaterPurificationTablet"};
+        public static bool Plain(string kind){return plain.Contains(kind);}
         public CargoStore(string directory)
         {
             this.directory=directory;

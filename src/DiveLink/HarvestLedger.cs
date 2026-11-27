@@ -8,6 +8,9 @@ namespace BelowZeroDive
     // One durable decision per resource. Only the host writes this file.
     public sealed class HarvestLedger
     {
+        public static readonly string[] Minerals={"Quartz","Salt","Titanium","Copper","Diamond","Lithium","Magnetite",
+            "Gold","Silver","Lead","Nickel","Kyanite","Sulphur","AluminumOxide","UraniniteCrystal"};
+        static readonly HashSet<string> minerals=new HashSet<string>(Minerals,StringComparer.Ordinal);
         public readonly List<string> Entries = new List<string>();
         readonly Dictionary<string,string> owners = new Dictionary<string,string>();
         readonly string path;
@@ -27,7 +30,7 @@ namespace BelowZeroDive
         public static bool ValidKey(string s)
         {
             string[] f = s.Split(':'); int n;
-            if (f.Length != 4 || Array.IndexOf(new[]{"Quartz","Salt","Titanium","Copper","Diamond","Lithium","Magnetite"}, f[0]) < 0) return false;
+            if (f.Length != 4 || !minerals.Contains(f[0])) return false;
             for(int i=1;i<4;i++) if (!int.TryParse(f[i], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out n) || Math.Abs((long)n)>1000000) return false;
             return true;
         }

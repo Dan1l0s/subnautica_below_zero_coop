@@ -9,34 +9,56 @@ using UnityEngine;
 using BelowZeroDive;
 
 [BepInPlugin("local.divelink.pairtest","Dive Link two-client test","1.0")]
-public class PairQA:BaseUnityPlugin
+public partial class PairQA:BaseUnityPlugin
 {
     static string root,signals,role;
     static void PathPatch(ref string __0){__0=Path.Combine(root,"saves");}
     static bool Cache(ref string __result){__result=Path.Combine(root,"temp");return false;}
     int windowWidth,windowHeight;
     float nextWindowCheck;
+    readonly List<float> frameTimes=new List<float>();
+    bool measureFrames;
     void Update(){
+        if(measureFrames && frameTimes.Count<100000)frameTimes.Add(Time.unscaledDeltaTime*1000);
         if(windowWidth==0 || Time.realtimeSinceStartup<nextWindowCheck)return;
         nextWindowCheck=Time.realtimeSinceStartup+1;
         if(Screen.fullScreen || Screen.width>windowWidth+20 || Screen.height>windowHeight+40)
             Screen.SetResolution(windowWidth,windowHeight,FullScreenMode.Windowed);
     }
+    LinkNoise noise;
+    void OnDestroy(){if(noise!=null)noise.Dispose();}
     void Awake(){
         int.TryParse(Environment.GetEnvironmentVariable("DIVELINK_QA_WIDTH"),out windowWidth);
         int.TryParse(Environment.GetEnvironmentVariable("DIVELINK_QA_HEIGHT"),out windowHeight);
         if(windowWidth==0){Application.targetFrameRate=40;}
         Application.runInBackground=true;
         root=Paths.GameRootPath;signals=Environment.GetEnvironmentVariable("DIVELINK_QA_SIGNALS");role=Environment.GetEnvironmentVariable("DIVELINK_QA_ROLE");
+        Application.logMessageReceived+=(message,stack,type)=>{
+            if(type==LogType.Exception && stack.Contains("PairQA"))File.WriteAllText(Path.Combine(signals,role+"-failed"),message+"\n"+stack);
+        };
         Directory.CreateDirectory(Path.Combine(root,"saves"));Directory.CreateDirectory(Path.Combine(root,"temp"));
         var h=new Harmony("local.divelink.qa.isolated");
+        if(role=="guest" && Environment.GetEnvironmentVariable("DIVELINK_QA_NOISE")=="1"){
+            noise=new LinkNoise();
+            h.Patch(AccessTools.Method(typeof(DiveLink),"Join"),postfix:new HarmonyMethod(typeof(LinkNoise),"Route"));
+        }
         // Batch-mode clients have no OS cursor lock. Feed focus only during the scripted helm input.
         if(windowWidth==0)h.Patch(AccessTools.Method(typeof(AvatarInputHandler),"IsEnabled"),postfix:new HarmonyMethod(typeof(PairQA),"FocusedHelm"));
         h.Patch(AccessTools.Method(typeof(GameInput),"GetLookDelta"),postfix:new HarmonyMethod(typeof(PairQA),"Steer"));
         h.Patch(AccessTools.Constructor(typeof(UserStoragePC),new[]{typeof(string)}),prefix:new HarmonyMethod(typeof(PairQA),"PathPatch"));
         h.Patch(AccessTools.PropertyGetter(typeof(PlatformUtils),"temporaryCachePath"),prefix:new HarmonyMethod(typeof(PairQA),"Cache"));
     }
-    void Signal(string tag){File.WriteAllText(Path.Combine(signals,tag),DateTime.UtcNow.ToString("O"));Logger.LogInfo(tag);}
+    void Signal(string tag){
+        if(tag==role+"-ready"){measureFrames=true;frameTimes.Clear();}
+        if((tag==role+"-pass" || tag==role+"-recovery-pass") && frameTimes.Count>1){
+            var values=frameTimes.OrderBy(v=>v).ToArray();
+            string stats=string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "frames={0} median_ms={1:F1} p95_ms={2:F1} p99_ms={3:F1}",
+                values.Length,values[values.Length/2],values[(int)(values.Length*.95)],values[(int)(values.Length*.99)]);
+            if(noise!=null)stats+=" "+noise.Stats();
+            File.WriteAllText(Path.Combine(signals,tag+".timing"),stats);measureFrames=false;
+        }
+        File.WriteAllText(Path.Combine(signals,tag),DateTime.UtcNow.ToString("O"));Logger.LogInfo(tag);}
     bool Has(string tag){return File.Exists(Path.Combine(signals,tag));}
     static readonly Vector3 site=new Vector3(45,-9,-75);
     static bool steering;
@@ -64,7 +86,12 @@ public class PairQA:BaseUnityPlugin
         Signal(role+"-storage");
         var storage=PlatformUtils.main.GetUserStorage() as UserStoragePC;if(storage==null)throw new Exception("PC storage required");
         AccessTools.Field(typeof(UserStoragePC),"savePath").SetValue(storage,Path.Combine(root,"saves"));
-        AccessTools.Method(typeof(uGUI_MainMenu),"StartNewGameAsync").Invoke(FindObjectOfType<uGUI_MainMenu>(),new object[]{GameModePresetId.Creative,null});
+        string phase=Environment.GetEnvironmentVariable("DIVELINK_QA_RECOVERY");
+        if(!string.IsNullOrEmpty(phase) && phase!="new"){
+            yield return SaveLoadManager.main.LoadSlotsAsync();
+            if(SaveLoadManager.main.GetActiveSlotNames().Length!=1)throw new Exception("Expected one saved world");
+            AccessTools.Method(typeof(uGUI_MainMenu),"LoadMostRecentSavedGame").Invoke(FindObjectOfType<uGUI_MainMenu>(),null);
+        }else AccessTools.Method(typeof(uGUI_MainMenu),"StartNewGameAsync").Invoke(FindObjectOfType<uGUI_MainMenu>(),new object[]{Environment.GetEnvironmentVariable("DIVELINK_QA_EXPEDITION")=="1"?GameModePresetId.Survival:GameModePresetId.Creative,null});
         while(!Player.main||!LargeWorld.main||LargeWorld.main.streamer==null||SaveLoadManager.main.isLoading||Player.main.GetPDA()==null)yield return null;
         var intro=new Harmony("local.divelink.qa.continue");
         var key=AccessTools.Method(typeof(GameInput),"AnyKeyDown");
@@ -73,13 +100,15 @@ public class PairQA:BaseUnityPlugin
             do{yield return null;}while(WaitScreen.IsWaiting || Time.timeScale==0);
             yield return new WaitForSecondsRealtime(2);
         }finally{intro.Unpatch(key,HarmonyPatchType.Postfix,intro.Id);}
-        Player.main.SetPosition(site);
+        if(string.IsNullOrEmpty(phase)||phase=="new")Player.main.SetPosition(site);
         Signal(role+"-world");
         while(Fleet.Active==null||Construction.Active==null||Construction.Active.World==null)yield return null;
         Signal(role+"-ready");
+        if(!string.IsNullOrEmpty(phase)){yield return Recovery(phase);yield break;}
         if(Environment.GetEnvironmentVariable("DIVELINK_QA_VEHICLES")=="1"){
             yield return OtherVehicles();yield break;
         }
+        if(Environment.GetEnvironmentVariable("DIVELINK_QA_EXPEDITION")=="1"){yield return ExpeditionTest();yield break;}
         yield return SharedHarvest();
         if(role=="host")yield return Host();else yield return Guest();
     }
@@ -130,11 +159,11 @@ public class PairQA:BaseUnityPlugin
         Signal(role+"-pass");
     }
     IEnumerator SharedHarvest(){
-        var kinds=new[]{TechType.Quartz,TechType.Salt,TechType.Titanium,TechType.Copper,TechType.Diamond,TechType.Lithium,TechType.Magnetite};
+        var kinds=Array.ConvertAll(HarvestLedger.Minerals,name=>(TechType)Enum.Parse(typeof(TechType),name));
         var pickups=new List<Pickupable>();
         for(int i=0;i<kinds.Length;i++){
             var prefab=CraftData.GetPrefabForTechTypeAsync(kinds[i],false);yield return prefab;
-            var go=Instantiate(prefab.GetResult(),site+new Vector3(i*.35f,1,1),Quaternion.identity);
+            var go=Instantiate(prefab.GetResult(),site+new Vector3(i%5*.4f,1,1+i/5*.4f),Quaternion.identity);
             var rb=go.GetComponent<Rigidbody>();if(rb)rb.isKinematic=true;
             pickups.Add(go.GetComponent<Pickupable>());
         }
@@ -150,9 +179,9 @@ public class PairQA:BaseUnityPlugin
                 while(Inventory.main.container.GetCount(kinds[i])==before&&Time.realtimeSinceStartup<limit)yield return null;
                 if(Inventory.main.container.GetCount(kinds[i])!=before+1)throw new Exception("Shared pickup "+kinds[i]);
             }
-            Signal("guest-harvested-seven");
+            Signal("guest-harvested-all-minerals");
         }else{
-            while(!Has("guest-harvested-seven"))yield return null;
+            while(!Has("guest-harvested-all-minerals"))yield return null;
             foreach(var pickup in pickups){
                 if(pickup.gameObject.activeSelf || Inventory.main.Pickup(pickup,false))throw new Exception("Duplicate world pickup "+pickup.name);
             }
@@ -274,14 +303,7 @@ public class PairQA:BaseUnityPlugin
             Check(Quartz()==before+1,"took-module-quartz");
         }
     }
-    IEnumerator Host(){
-        yield return Base.InitializeAsync();yield return BaseGhost.InitializeAsync();
-        var go=Instantiate(BaseGhost.GetBasePrefab(),site+Vector3.right*4,Quaternion.identity);
-        Base b=go.GetComponent<Base>();b.SetSize(new Int3(3,3,3));var cell=new Int3(1,1,1);
-        b.SetCorridor(cell,Base.NorthMask|Base.SouthMask,false);
-        b.SetFaceType(new Base.Face(cell,Base.Direction.North),Base.FaceType.Hatch);
-        b.isPlaced=true;AccessTools.Method(typeof(Base),"StorePreviousFaces").Invoke(b,null);b.RebuildGeometry();
-        LargeWorldEntity.Register(go);
+    IEnumerator CreateTrain(Action<SeaTruckMotor> done){
         var req=CraftData.GetPrefabForTechTypeAsync(TechType.SeaTruck,false);yield return req;
         var truck=Instantiate(req.GetResult(),site+Vector3.back*12,Quaternion.identity).GetComponentInChildren<SeaTruckMotor>();
         if(!truck)throw new Exception("missing motor");LargeWorldEntity.Register(truck.gameObject);
@@ -295,6 +317,17 @@ public class PairQA:BaseUnityPlugin
             LargeWorldEntity.Register(module.gameObject);module.frontConnection.SetConnectedTo(previous.rearConnection);
             previous=module;
         }
+        done(truck);
+    }
+    IEnumerator Host(){
+        yield return Base.InitializeAsync();yield return BaseGhost.InitializeAsync();
+        var go=Instantiate(BaseGhost.GetBasePrefab(),site+Vector3.right*4,Quaternion.identity);
+        Base b=go.GetComponent<Base>();b.SetSize(new Int3(3,3,3));var cell=new Int3(1,1,1);
+        b.SetCorridor(cell,Base.NorthMask|Base.SouthMask,false);
+        b.SetFaceType(new Base.Face(cell,Base.Direction.North),Base.FaceType.Hatch);
+        b.isPlaced=true;AccessTools.Method(typeof(Base),"StorePreviousFaces").Invoke(b,null);b.RebuildGeometry();
+        LargeWorldEntity.Register(go);
+        SeaTruckMotor truck=null;yield return CreateTrain(t=>truck=t);
         Signal("host-built");
         while(!Has("guest-locker")||!FindObjectsOfType<Constructable>().Any(c=>c.techType==TechType.SmallLocker&&c.constructed&&c.GetComponentInParent<Base>()==b))yield return null;
         Signal("host-received-locker");

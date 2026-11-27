@@ -31,9 +31,11 @@ namespace BelowZeroDive
             if(spec.Length>96)return false;
             string[] f=spec.Split('!');float value;
             if(f.Length==1)return CargoStore.Plain(f[0]);
+            if(f.Length==3 && Ration(f[0]) && f[1]=="C"){
+                int charges;return int.TryParse(f[2],NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out charges) && charges>=-1 && charges<=100;
+            }
             if(!float.TryParse(f[f.Length-1],NumberStyles.Float,CultureInfo.InvariantCulture,out value)||!(value>=0&&value<=10000))return false;
             if(f.Length==2)return Battery(f[0])||Tank(f[0]);
-            if(f.Length==3 && Ration(f[0]) && f[1]=="C")return value==(int)value && value<=100;
             return f.Length==3&&Tool(f[0])&&(Battery(f[1])||f[1]=="None")&&value<=1;
         }
     }

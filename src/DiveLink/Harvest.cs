@@ -15,7 +15,8 @@ namespace BelowZeroDive
         readonly HarvestLedger ledger;
         readonly HashSet<string> removed = new HashSet<string>();
         readonly Dictionary<string,Pickupable> loaded = new Dictionary<string,Pickupable>();
-        readonly Dictionary<Pickupable,string> anchors = new Dictionary<Pickupable,string>();
+        Dictionary<Pickupable,string> anchors = new Dictionary<Pickupable,string>();
+        Dictionary<Pickupable,string> nextAnchors = new Dictionary<Pickupable,string>();
         readonly HashSet<string> ambiguous = new HashSet<string>();
         Pickupable pending;
         string requested="", ticket="", reply=".", fault="";
@@ -36,15 +37,9 @@ namespace BelowZeroDive
             }
             link.Outgoing=Outgoing; link.Incoming=Incoming;
         }
-        static bool Supported(Pickupable p)
-        {
-            if(p==null) return false;
-            switch(p.GetTechType()){
-                case TechType.Quartz: case TechType.Salt: case TechType.Titanium: case TechType.Copper:
-                case TechType.Diamond: case TechType.Lithium: case TechType.Magnetite: return true;
-                default: return false;
-            }
-        }
+        static readonly HashSet<TechType> minerals=new HashSet<TechType>(Array.ConvertAll(HarvestLedger.Minerals,
+            name=>(TechType)Enum.Parse(typeof(TechType),name)));
+        static bool Supported(Pickupable p){return p && minerals.Contains(p.GetTechType());}
         static string At(Pickupable p)
         {
             Vector3 v=p.transform.position;
@@ -70,17 +65,17 @@ namespace BelowZeroDive
             if (confirmed && pending==null){confirmed=false;ticket="";requested="";}
             if(Time.realtimeSinceStartup<scanAt)return;
             scanAt=Time.realtimeSinceStartup+1.5f;
-            var next=new Dictionary<Pickupable,string>();
+            nextAnchors.Clear();
             loaded.Clear(); ambiguous.Clear();
             foreach(Pickupable p in UnityEngine.Object.FindObjectsOfType<Pickupable>())
             {
-                if(!Loose(p)||!Supported(p))continue;
-                string key=Key(p); next[p]=key;
+                if(!Supported(p)||!Loose(p))continue;
+                string key=Key(p); nextAnchors[p]=key;
                 if(loaded.ContainsKey(key)) ambiguous.Add(key);
                 loaded[key]=p;
                 if(removed.Contains(key) && p!=pending) p.gameObject.SetActive(false);
             }
-            anchors.Clear(); foreach(var pair in next) anchors.Add(pair.Key,pair.Value);
+            var previous=anchors;anchors=nextAnchors;nextAnchors=previous;
         }
         void Hide(string key)
         {

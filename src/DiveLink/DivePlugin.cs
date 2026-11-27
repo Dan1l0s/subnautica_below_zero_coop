@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace BelowZeroDive
 {
-    [BepInPlugin("local.belowzero.divelink", "Dive Link", "0.7.0")]
+    [BepInPlugin("local.belowzero.divelink", "Dive Link", "0.8.0")]
     public sealed class DivePlugin : BaseUnityPlugin
     {
         DiveLink link;
@@ -25,7 +25,8 @@ namespace BelowZeroDive
             if (!inWorld && wasInWorld) { StopLink(); menu = false; }
             if (!inWorld) automatic=false;
             wasInWorld = inWorld;
-            if (inWorld && !automatic && launch!=null && launch.Length==3 && SaveLoadManager.main!=null && !string.IsNullOrEmpty(SaveLoadManager.main.GetCurrentSlot()))
+            if (inWorld && !automatic && launch!=null && launch.Length==3 && SaveLoadManager.main!=null &&
+                !SaveLoadManager.main.isLoading && !WaitScreen.IsWaiting && LargeWorldStreamer.main && LargeWorldStreamer.main.IsReady() && !string.IsNullOrEmpty(SaveLoadManager.main.GetCurrentSlot()))
             {
                 automatic=true; address=launch[1];code=launch[2];hostCode=launch[0]=="host"?code:null;
                 StartLink(launch[0]=="host");
@@ -42,7 +43,7 @@ namespace BelowZeroDive
             catch (SocketException e) { error = e.Message; menu = true; }
         }
 
-        void StopLink() {if(Construction.Active!=null){Construction.Active.Dispose();Construction.Active=null;}if(Fleet.Active!=null){Fleet.Active.Dispose();Fleet.Active=null;} if(SharedStation.Active!=null){SharedStation.Active.Dispose();SharedStation.Active=null;} Harvest.Active=null; if (link != null) link.Dispose(); link = null; }
+        void StopLink() {Expedition.Active=null;if(Construction.Active!=null){Construction.Active.Dispose();Construction.Active=null;}if(Fleet.Active!=null){Fleet.Active.Dispose();Fleet.Active=null;} if(SharedStation.Active!=null){SharedStation.Active.Dispose();SharedStation.Active=null;} Harvest.Active=null; if (link != null) link.Dispose(); link = null; }
         void OnDestroy() { StopLink(); }
         void OnGUI()
         {
@@ -60,7 +61,7 @@ namespace BelowZeroDive
             bool paused=IngameMenu.main!=null && IngameMenu.main.selected;
             if(!menu && !paused)return;
             GUILayout.BeginArea(new Rect(15, 60, 380, 295), GUI.skin.box);
-            GUILayout.Label("Dive Link 0.7");
+            GUILayout.Label("Dive Link 0.8");
             if (link == null)
             {
                 if (GUILayout.Button("Создать сессию")) StartLink(true);
@@ -85,6 +86,23 @@ namespace BelowZeroDive
             GUILayout.EndArea();
         }
 
+        static string StorageSlot(){
+            var saves=SaveLoadManager.main;
+            string slot=saves.GetCurrentSlot();
+            if(string.IsNullOrEmpty(slot) || slot!=System.IO.Path.GetFileName(slot))throw new System.IO.IOException("Нужен игровой слот.");
+            long started=(long)HarmonyLib.AccessTools.Field(typeof(SaveLoadManager),"firstStart").GetValue(saves);
+            if(started<=0)throw new System.IO.IOException("Мир ещё загружается.");
+            string identity=started.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            string directory=System.IO.Path.Combine(BepInEx.Paths.ConfigPath,"DiveLink",slot);
+            string marker=System.IO.Path.Combine(directory,"native-start.id");
+            if(!System.IO.File.Exists(marker)){
+                // An unsaved new game can reuse the number of a deleted legacy save.
+                bool previous=System.IO.Directory.Exists(directory) && saves.GetGameInfo(slot)==null;
+                System.IO.Directory.CreateDirectory(directory);
+                CargoStore.Publish(marker,previous?"legacy":identity);
+            }
+            return System.IO.File.ReadAllText(marker)==identity?slot:slot+"-"+identity;
+        }
         string localAddresses = "";
         void StartLink(bool host)
         {
@@ -96,12 +114,14 @@ namespace BelowZeroDive
                     localAddresses = string.Join(", ", Array.ConvertAll(addresses, a => a.ToString()));
                 }
                 link = host ? DiveLink.Host(hostCode) : DiveLink.Join(address, code);
-                Harvest.Active=new Harvest(link,host,SaveLoadManager.main.GetCurrentSlot());
-                var station=new SharedStation(link,host,SaveLoadManager.main.GetCurrentSlot(),this);
-                SharedStation.Active=station;var fleet=new Fleet(host,link,this);Fleet.Active=fleet;var builds=new Construction(host,this,link,SaveLoadManager.main.GetCurrentSlot());Construction.Active=builds;
+                string slot=StorageSlot();
+                Harvest.Active=new Harvest(link,host,slot);
+                var station=new SharedStation(link,host,slot,this);
+                SharedStation.Active=station;var fleet=new Fleet(host,link,this,slot);Fleet.Active=fleet;var builds=new Construction(host,this,link,slot);Construction.Active=builds;
+                var expedition=new Expedition(host,link,slot);Expedition.Active=expedition;
                 var harvestOut=link.Outgoing;var harvestIn=link.Incoming;
-                link.Outgoing=()=>harvestOut()+"#"+station.Outgoing()+"#"+station.FriendOut()+"#"+fleet.Out()+"#"+builds.Out();
-                link.Incoming=data=>{var f=data.Split('#');if(f.Length==5){harvestIn(f[0]);station.Incoming(f[1]);station.FriendIn(f[2]);fleet.In(f[3]);builds.In(f[4]);}};
+                link.Outgoing=()=>harvestOut()+"#"+station.Outgoing()+"#"+station.FriendOut()+"#"+fleet.Out()+"#"+builds.Out()+"#"+expedition.Out();
+                link.Incoming=data=>{var f=data.Split('#');if(f.Length==5 || f.Length==6){harvestIn(f[0]);station.Incoming(f[1]);station.FriendIn(f[2]);fleet.In(f[3]);builds.In(f[4]);if(f.Length==6)expedition.In(f[5]);}};
                 hosting = host;
                 error = "";
             }

@@ -21,11 +21,11 @@ namespace BelowZeroDive
         public bool Owns(string diver,string nonce,double now){return Driver==diver && Nonce==nonce && now<Until;}
         public void Clear(){Driver="";Nonce="";Until=0;}
     }
-    public sealed class Fleet : IDisposable
+    public sealed partial class Fleet : IDisposable
     {
         public static Fleet Active;
         readonly bool host;readonly DiveLink link;readonly MonoBehaviour runner;
-        sealed class Craft{public string id;public Component c;public TechType tech;public readonly Helm helm=new Helm(); public bool freeze,oldKinematic,spawned; public StorageContainer[] bins;}
+        sealed class Craft{public string id;public Component c;public TechType tech;public readonly Helm helm=new Helm(); public bool freeze,oldKinematic,spawned; public StorageContainer[] bins;public float thrustSeconds;}
         readonly Dictionary<string,Craft> list=new Dictionary<string,Craft>();
         readonly HashSet<string> spawning=new HashSet<string>();
         readonly System.Diagnostics.Stopwatch clock=System.Diagnostics.Stopwatch.StartNew();
@@ -34,8 +34,10 @@ namespace BelowZeroDive
         string remoteAck=",0",asked="",nonce="",answer=".",world;
         byte[] catalogBytes={45};
         Component waiting,riding;Action enter;float nextScan,deadline,lastGrant;bool approved,closed,entered;
+        float thrustSeconds;
+        static SeaTruckMotor billingMotor;
         double Now {get{return clock.Elapsed.TotalSeconds;}}
-        public Fleet(bool isHost,DiveLink l,MonoBehaviour r){host=isHost;link=l;runner=r;}
+        public Fleet(bool isHost,DiveLink l,MonoBehaviour r,string saveSlot){host=isHost;link=l;runner=r;slot=saveSlot;}
         static string F(float f){return f.ToString("R",CultureInfo.InvariantCulture);}
         static string Pose(Transform t){var p=t.position;var q=t.rotation;return string.Join(":",new[]{F(p.x),F(p.y),F(p.z),F(q.x),F(q.y),F(q.z),F(q.w)});}
         static bool ReadPose(string text,out Vector3 p,out Quaternion q){
@@ -171,9 +173,11 @@ namespace BelowZeroDive
         }
         public void Update(string currentWorld){
             if(string.IsNullOrEmpty(currentWorld))return;world=currentWorld;
+            if(host && !LargeWorldStreamer.main)return;
             if(!host)ConnectModules();
             if(braced!=null && (!passenger || !braced.c || !link.Visible || !(passenger.currentInterior is SeaTruckSegment) ||
                 passenger.GetMode()!=Player.Mode.Normal || passenger.cinematicModeActive || !RemotelyDriven(braced)))ReleasePassenger();
+            RecoverAndRecord();
             CheckWater();
             if(host){
                 foreach(var v in list.Values)if(v.helm.Driver!="" && (!link.Visible||v.helm.Driver!=link.PeerProfile||Now>=v.helm.Until)){v.helm.Clear();Freeze(v,false);}
@@ -186,12 +190,38 @@ namespace BelowZeroDive
             }
         }
         void Reset(bool eject){
-            var old=riding;waiting=null;riding=null;asked="";nonce="";enter=null;entered=false;
+            var old=riding;thrustSeconds=0;waiting=null;riding=null;asked="";nonce="";enter=null;entered=false;
             if(old && eject && Occupied(old)){
                 var bike=old as Hoverbike;var truck=old as SeaTruckMotor;
-                if(bike)bike.ExitVehicle();else if(truck)AccessTools.Method(typeof(SeaTruckMotor),"StopPiloting").Invoke(truck,new object[]{false,true,false,true,false,null});else if(Player.main)Player.main.ExitLockedMode(false,true,null);
+                if(bike)bike.ExitVehicle();
+                else if(truck){
+                    AccessTools.Method(typeof(SeaTruckMotor),"StopPiloting").Invoke(truck,new object[]{false,true,false,true,false,null});
+                    var room=truck.truckSegment;
+                    if(!closed && room && room.IsWalkable() && Player.main){
+                        var player=Player.main;
+                        if((player.currentInterior as SeaTruckSegment)!=room){player.ExitCurrentInterior();room.Enter(player);}
+                        player.playerController.SetEnabled(true);
+                        PlacePassenger(player,room.enterPosition.position,room.enterPosition.rotation);
+                        var cab=list.Values.FirstOrDefault(v=>v.c==truck);
+                        if(cab!=null && recoveryPath!=null){
+                            pendingSeat=Berth(cab.id,cab.id,room,player);
+                            try{ReplaceRecord(System.IO.Path.Combine(recoveryPath,"berth"),pendingSeat);lastSeat=pendingSeat;}
+                            catch(System.IO.IOException e){Debug.LogWarning("Dive Link berth: "+e.Message);}
+                        }
+                    }
+                }else if(Player.main)Player.main.ExitLockedMode(false,true,null);
             }
             foreach(var v in list.Values)if(v.c==old&&!host)Freeze(v,true);
+        }
+        internal static void BeginMotor(SeaTruckMotor motor){
+            billingMotor=Active!=null && !Active.host && Active.riding==motor?motor:null;
+        }
+        internal static void EndMotor(){billingMotor=null;}
+        internal static bool ChargePilot(IPowerInterface relay,float amount,ref float consumed,ref bool result){
+            var m=billingMotor;
+            if(!m || !object.ReferenceEquals(relay,m.relay) || m.powerEfficiencyFactor<=0)return true;
+            Active.thrustSeconds+=amount/(.12f*m.powerEfficiencyFactor);
+            consumed=amount;result=true;return false;
         }
         public bool Board(Component c,Action run){
             if(approved)return true;
@@ -204,6 +234,9 @@ namespace BelowZeroDive
             try{
                 var task=CraftData.GetPrefabForTechTypeAsync(tech,false);yield return task;
                 if(closed||world!=session||!catalogIds.Contains(id)||task.GetResult()==null)yield break;
+                while(!closed && world==session && (WaitScreen.IsWaiting || !LargeWorldStreamer.main ||
+                    !LargeWorldStreamer.main.IsReady() || !SaveLoadManager.main || SaveLoadManager.main.isLoading))yield return null;
+                if(closed || world!=session || !catalogIds.Contains(id))yield break;
                 string uid=new Guid(CargoStore.Id(session+"craft"+id)).ToString("D");
                 UniqueIdentifier old;GameObject obj;
                 if(UniqueIdentifier.TryGetIdentifier(uid,out old)&&old)obj=old.gameObject;
@@ -303,15 +336,16 @@ namespace BelowZeroDive
         public string Out(){
             if(world==null)return ".";
             if(host){
+                if(nextScan==0)return ".";
                 var pilot=list.Values.FirstOrDefault(v=>v.c is SeaTruckMotor && v.c && Occupied(v.c));
                 string motion=pilot==null?".":pilot.id+","+Pose(pilot.c.transform);
                 return catalog.Serve(remoteAck,()=>catalogBytes)+"~"+answer+"~"+motion;
             }
-            return catalog.Request+"~"+asked+"~"+nonce+"~"+(riding?Pose(riding.transform):".");
+            return catalog.Request+"~"+asked+"~"+nonce+"~"+(riding?Pose(riding.transform):".")+"~"+F(thrustSeconds);
         }
         public void In(string data){
             if(world==null||data==".")return;var f=data.Split('~');
-            if(host && f.Length==4){
+            if(host && (f.Length==4 || f.Length==5)){
                 remoteAck=f[0];answer=".";Craft v;
                 if(f[1]=="" && f[2]==""){
                     foreach(var craft in list.Values)if(craft.helm.Driver==link.PeerProfile){craft.helm.Clear();Freeze(craft,false);}
@@ -321,6 +355,17 @@ namespace BelowZeroDive
                 var player=new Vector3(link.Remote.X,link.Remote.Y,link.Remote.Z);
                 bool renew=v.helm.Owns(link.PeerProfile,f[2],Now);
                 if((!renew&&(player-v.c.transform.position).sqrMagnitude>100)||Docked(v.c)||!v.helm.Claim(link.PeerProfile,f[2],Now,Occupied(v.c))){answer=f[2]+",no";return;}
+                if(!renew)v.thrustSeconds=0;
+                var motor=v.c as SeaTruckMotor;
+                float seconds;
+                if(motor && f.Length==5 && float.TryParse(f[4],NumberStyles.Float,CultureInfo.InvariantCulture,out seconds) &&
+                    seconds>=v.thrustSeconds && seconds<1e8f){
+                    float elapsed=Math.Min(seconds-v.thrustSeconds,3);
+                    v.thrustSeconds=seconds;
+                    if(elapsed>0 && motor.relay){
+                        float used;PowerSystem.ConsumeEnergy(motor.relay,.12f*motor.powerEfficiencyFactor*elapsed,out used);
+                    }
+                }
                 Freeze(v,true);answer=f[2]+",ok";
                 if(renew && f[3]!="."){
                     Vector3 pos;Quaternion rot;if(ReadPose(f[3],out pos,out rot)&&(player-pos).sqrMagnitude<225&&(pos-v.c.transform.position).sqrMagnitude<900)MoveCraft(v,pos,rot);
@@ -353,6 +398,17 @@ namespace BelowZeroDive
                 if(head && list.Values.Any(v=>v.spawned && v.c==head.motor))LeaveTrain(head,player);
             }
             foreach(var v in list.Values){Freeze(v,false);if(v.spawned && v.c)UnityEngine.Object.Destroy(v.c.gameObject);}list.Clear();}
+    }
+    [HarmonyPatch(typeof(SeaTruckMotor),"FixedUpdate")]
+    static class PilotEnergyTick{
+        static void Prefix(SeaTruckMotor __instance){Fleet.BeginMotor(__instance);}
+        static void Postfix(){Fleet.EndMotor();}
+    }
+    [HarmonyPatch(typeof(PowerSystem),"ConsumeEnergy")]
+    static class PilotEnergy{
+        static bool Prefix(IPowerInterface __0,float __1,ref float __2,ref bool __result){
+            return Fleet.ChargePilot(__0,__1,ref __2,ref __result);
+        }
     }
     [HarmonyPatch(typeof(SeaTruckMotor),"IsPowered")]
     static class CabPower{
