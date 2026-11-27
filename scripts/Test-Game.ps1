@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory)][string]$GameDirectory,[switch]$Pair,[int]$TimeoutSeconds=150)
+﻿param([Parameter(Mandatory)][string]$GameDirectory,[switch]$Pair,[switch]$Visible=$Pair,[int]$TimeoutSeconds=150)
 $ErrorActionPreference='Stop'
 $repo=Split-Path $PSScriptRoot -Parent
 & "$repo/build.ps1" -GameDirectory $GameDirectory -CompileTests
@@ -6,10 +6,53 @@ $tag='DiveQA-'+[guid]::NewGuid().ToString('N').Substring(0,12)
 $test=New-Item -Type Directory -Path "$repo/build/$tag"
 $roles=if($Pair){@('host','guest')}else{@('single')}
 $jobs=@()
+if($Visible){
+    Add-Type -AssemblyName System.Windows.Forms
+    if(!('DiveQaWindow' -as [type])){
+        Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class DiveQaWindow {
+    [StructLayout(LayoutKind.Sequential)] public struct Rect{public int left,top,right,bottom;}
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window,out Rect rect);
+    [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr window,int x,int y,int width,int height,bool repaint);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern bool SetWindowText(IntPtr window,string title);
+}
+"@
+    }
+    [void][DiveQaWindow]::SetThreadDpiAwarenessContext([IntPtr](-4))
+    $area=[Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+    $tile=[int]($area.Width/$roles.Count)
+    $width=$tile-30
+    $height=[Math]::Min($area.Height-90,[int]($width*0.57))
+    $env:DIVELINK_QA_WIDTH="$width";$env:DIVELINK_QA_HEIGHT="$height"
+}
+function Set-TestWindow($job){
+    if(!$Visible){return}
+    $job.proc.Refresh()
+    $handle=$job.proc.MainWindowHandle
+    if($handle -eq 0){return}
+    $x=$area.Left+10
+    if($job.role -eq 'guest'){$x+=$tile}
+    $rect=New-Object DiveQaWindow+Rect
+    if([DiveQaWindow]::GetWindowRect($handle,[ref]$rect) -and
+       ($rect.left -ne $x -or $rect.top -ne $area.Top+20 -or $rect.right-$rect.left -gt $tile-8)){
+        [void][DiveQaWindow]::MoveWindow($handle,$x,($area.Top+20),($tile-20),($height+38),$true)
+    }
+}
 try{
     $env:SteamAppId='848450';$env:SteamGameId='848450';$env:DIVELINK_QA_SIGNALS=$test.FullName
     $sessionCode=[guid]::NewGuid().ToString('N').Substring(0,16)
     foreach($role in $roles){
+        if($role -eq 'guest'){
+            $startLimit=[DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+            while(!(Test-Path "$test/host-ready")){
+                if($jobs[0].proc.HasExited -or [DateTime]::UtcNow -ge $startLimit){throw "Host failed to load: $test"}
+                Set-TestWindow $jobs[0]
+                Start-Sleep -Milliseconds 500
+            }
+        }
         $env:DIVELINK_QA_ROLE=$role
         $dir=(New-Item -Type Directory -Path (Join-Path $test $role)).FullName
         foreach($n in 'MonoBleedingEdge','SubnauticaZero_Data'){New-Item -Type Junction -Path "$dir/$n" -Target (Join-Path $GameDirectory $n)|Out-Null}
@@ -21,17 +64,28 @@ try{
             $mode=if($role -eq 'host'){'host'}else{'join'}
             [IO.File]::WriteAllLines("$dir/BepInEx/config/DiveLinkLaunch.txt",@($mode,'127.0.0.1',$sessionCode))
         }else{Copy-Item "$repo/build/GameQA.dll" "$dir/BepInEx/plugins/"}
-        $proc=Start-Process "$dir/SubnauticaZero.exe" -ArgumentList "-batchmode -nographics -logFile $tag.log" -WorkingDirectory $dir -WindowStyle Hidden -PassThru
+        $display=if($Visible){"-screen-fullscreen 0 -screen-width $width -screen-height $height"}else{"-batchmode -nographics"}
+        $style=if($Visible){'Normal'}else{'Hidden'}
+        $proc=Start-Process "$dir/SubnauticaZero.exe" -ArgumentList "$display -job-worker-count 4 -logFile $tag.log" -WorkingDirectory $dir -WindowStyle $style -PassThru
         $jobs+=@{proc=$proc;dir=$dir;role=$role}
+        if($Visible){
+            $limit=[DateTime]::UtcNow.AddSeconds(20)
+            do{$proc.Refresh();if($proc.MainWindowHandle -ne 0){break};Start-Sleep -Milliseconds 200}while(!$proc.HasExited -and [DateTime]::UtcNow -lt $limit)
+            if($proc.MainWindowHandle -ne 0){
+                Set-TestWindow $jobs[-1]
+                [void][DiveQaWindow]::SetWindowText($proc.MainWindowHandle,"Dive Link - $role")
+            }
+        }
     }
     $until=[DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     do{
         Start-Sleep -Milliseconds 600
         $done=0
         foreach($job in $jobs){
+            Set-TestWindow $job
             $log="$($job.dir)/BepInEx/LogOutput.log"
             $match=if($Pair){"$($job.role)-pass"}else{"QA_DONE_$($job.proc.Id)"}
-            if((Test-Path $log) -and (Select-String -LiteralPath $log -SimpleMatch -Pattern $match -Quiet)){$done++}
+            if(($Pair -and (Test-Path (Join-Path $test $match))) -or (!$Pair -and (Test-Path $log) -and (Select-String -LiteralPath $log -SimpleMatch -Pattern $match -Quiet))){$done++}
             elseif($job.proc.HasExited){throw "Test client exited: $($job.role)"}
         }
         if($done -eq $jobs.Count){Write-Host "PASS $($test.FullName)";return}
@@ -41,7 +95,7 @@ try{
     foreach($job in $jobs){if(!$job.proc.HasExited){$job.proc.Kill();$job.proc.WaitForExit()}}
     $expected=@($jobs|ForEach-Object {Join-Path $_.dir 'SubnauticaZero.exe'})+@(Join-Path $GameDirectory 'SubnauticaZero.exe')
     foreach($p in Get-CimInstance Win32_Process -Filter "Name='SubnauticaZero.exe'"){
-        if($p.ExecutablePath -in $expected -and $p.CommandLine.Contains($tag) -and $p.CommandLine.Contains('-nographics')){Stop-Process -Id $p.ProcessId -Force}
+        if($p.ExecutablePath -in $expected -and $p.CommandLine.Contains($tag)){Stop-Process -Id $p.ProcessId -Force}
     }
-    Remove-Item Env:DIVELINK_QA_ROLE,Env:DIVELINK_QA_SIGNALS -ErrorAction SilentlyContinue
+    Remove-Item Env:DIVELINK_QA_ROLE,Env:DIVELINK_QA_SIGNALS,Env:DIVELINK_QA_WIDTH,Env:DIVELINK_QA_HEIGHT -ErrorAction SilentlyContinue
 }

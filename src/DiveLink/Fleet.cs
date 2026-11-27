@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Globalization;
 using System.Collections;
 using System.Collections.Generic;
@@ -30,6 +30,7 @@ namespace BelowZeroDive
         readonly HashSet<string> spawning=new HashSet<string>();
         readonly System.Diagnostics.Stopwatch clock=System.Diagnostics.Stopwatch.StartNew();
         readonly SnapshotStream catalog=new SnapshotStream();
+        string hostPilot="";
         string remoteAck=",0",asked="",nonce="",answer=".",world;
         byte[] catalogBytes={45};
         Component waiting,riding;Action enter;float nextScan,deadline,lastGrant;bool approved,closed,entered;
@@ -82,7 +83,7 @@ namespace BelowZeroDive
             var old=riding;waiting=null;riding=null;asked="";nonce="";enter=null;entered=false;
             if(old && eject && Occupied(old)){
                 var bike=old as Hoverbike;var truck=old as SeaTruckMotor;
-                if(bike)bike.ExitVehicle();else if(truck)truck.ExitLockedMode();else if(Player.main)Player.main.ExitLockedMode(false,true,null);
+                if(bike)bike.ExitVehicle();else if(truck)AccessTools.Method(typeof(SeaTruckMotor),"StopPiloting").Invoke(truck,new object[]{false,true,false,true,false,null});else if(Player.main)Player.main.ExitLockedMode(false,true,null);
             }
             foreach(var v in list.Values)if(v.c==old&&!host)Freeze(v,true);
         }
@@ -105,33 +106,71 @@ namespace BelowZeroDive
                 list[id]=new Craft{id=id,c=c,tech=tech,spawned=true};Freeze(list[id],true);
             }finally{spawning.Remove(id);}
         }
+        public bool SharedCab(SeaTruckSegment segment){
+            return link.Visible && segment && segment.isMainCab && list.Values.Any(v=>v.c==segment.motor);
+        }
+        static void MoveCraft(Craft craft,Vector3 position,Quaternion rotation){
+            var frame=craft.c.transform;
+            var diver=Player.main;
+            var segment=diver?diver.currentInterior as SeaTruckSegment:null;
+            bool passenger=segment && segment.motor==craft.c && !Occupied(craft.c);
+            var offset=passenger?frame.InverseTransformPoint(diver.transform.position):Vector3.zero;
+            var facing=passenger?Quaternion.Inverse(frame.rotation)*diver.transform.rotation:Quaternion.identity;
+            frame.SetPositionAndRotation(position,rotation);
+            if(!passenger)return;
+            if(!diver.transform.IsChildOf(frame))
+                diver.SetPosition(frame.TransformPoint(offset),rotation*facing);
+            var floor=diver.groundMotor.movingPlatform;
+            if(floor.activePlatform && floor.activePlatform.IsChildOf(frame)){
+                floor.lastMatrix=floor.activePlatform.localToWorldMatrix;
+                floor.activeGlobalPoint=floor.activePlatform.TransformPoint(floor.activeLocalPoint);
+                floor.activeGlobalRotation=floor.activePlatform.rotation*floor.activeLocalRotation;
+                floor.platformVelocity=Vector3.zero;
+            }
+        }
         void ApplyCatalog(byte[] bytes){
             if(world==null)return;
             var text=System.Text.Encoding.ASCII.GetString(bytes);if(text.Length<1||text[0]!='-')return;
             foreach(var row in text.Substring(1).Split(';')){
                 var f=row.Split(',');Vector3 p;Quaternion q;TechType tech;
                 if(f.Length!=3||!CargoStore.Identifier(f[0])||!Enum.TryParse(f[1],out tech)||(tech!=TechType.SeaTruck&&tech!=TechType.Hoverbike&&tech!=TechType.Exosuit)||!ReadPose(f[2],out p,out q))continue;
-                Craft v;if(list.TryGetValue(f[0],out v)&&v.c){if(v.c!=riding)v.c.transform.SetPositionAndRotation(p,q);}
+                Craft v;if(list.TryGetValue(f[0],out v)&&v.c){if(v.c!=riding && v.id!=hostPilot)MoveCraft(v,p,q);}
                 else if(spawning.Add(f[0]))runner.StartCoroutine(Spawn(f[0],tech,p,q,world));
             }
         }
         public string Out(){
             if(world==null)return ".";
-            return host?catalog.Serve(remoteAck,()=>catalogBytes)+"~"+answer:catalog.Request+"~"+asked+"~"+nonce+"~"+(riding?Pose(riding.transform):".");
+            if(host){
+                var pilot=list.Values.FirstOrDefault(v=>v.c is SeaTruckMotor && v.c && Occupied(v.c));
+                string motion=pilot==null?".":pilot.id+","+Pose(pilot.c.transform);
+                return catalog.Serve(remoteAck,()=>catalogBytes)+"~"+answer+"~"+motion;
+            }
+            return catalog.Request+"~"+asked+"~"+nonce+"~"+(riding?Pose(riding.transform):".");
         }
         public void In(string data){
             if(world==null||data==".")return;var f=data.Split('~');
             if(host && f.Length==4){
                 remoteAck=f[0];answer=".";Craft v;
+                if(f[1]=="" && f[2]==""){
+                    foreach(var craft in list.Values)if(craft.helm.Driver==link.PeerProfile){craft.helm.Clear();Freeze(craft,false);}
+                    return;
+                }
                 if(!CargoStore.Identifier(f[2])||!list.TryGetValue(f[1],out v)||!v.c)return;
                 var player=new Vector3(link.Remote.X,link.Remote.Y,link.Remote.Z);
                 bool renew=v.helm.Owns(link.PeerProfile,f[2],Now);
                 if((!renew&&(player-v.c.transform.position).sqrMagnitude>100)||Docked(v.c)||!v.helm.Claim(link.PeerProfile,f[2],Now,Occupied(v.c))){answer=f[2]+",no";return;}
                 Freeze(v,true);answer=f[2]+",ok";
                 if(renew && f[3]!="."){
-                    Vector3 pos;Quaternion rot;if(ReadPose(f[3],out pos,out rot)&&(player-pos).sqrMagnitude<225&&(pos-v.c.transform.position).sqrMagnitude<900)v.c.transform.SetPositionAndRotation(pos,rot);
+                    Vector3 pos;Quaternion rot;if(ReadPose(f[3],out pos,out rot)&&(player-pos).sqrMagnitude<225&&(pos-v.c.transform.position).sqrMagnitude<900)MoveCraft(v,pos,rot);
                 }
-            }else if(!host&&f.Length==2){
+            }else if(!host && (f.Length==2||f.Length==3)){
+                hostPilot="";
+                if(f.Length==3){
+                    var motion=f[2].Split(',');Craft cab;Vector3 pos;Quaternion rot;
+                    if(motion.Length==2 && list.TryGetValue(motion[0],out cab) && cab.c && cab.c!=riding && ReadPose(motion[1],out pos,out rot)){
+                        hostPilot=cab.id;MoveCraft(cab,pos,rot);
+                    }
+                }
                 catalog.Receive(f[0],ApplyCatalog);
                 if(nonce.Length==0||!f[1].StartsWith(nonce+",",StringComparison.Ordinal))return;
                 if(!f[1].EndsWith(",ok")){Reset(true);return;}
@@ -144,6 +183,27 @@ namespace BelowZeroDive
             }
         }
         public void Dispose(){closed=true;Reset(true);foreach(var v in list.Values){Freeze(v,false);if(v.spawned && v.c)UnityEngine.Object.Destroy(v.c.gameObject);}list.Clear();}
+    }
+    [HarmonyPatch(typeof(SeaTruckSegment),"EnterHatch")]
+    static class SharedCabHatch{
+        static bool Prefix(SeaTruckSegment __instance,Player __0){
+            if(Fleet.Active==null || !Fleet.Active.SharedCab(__instance) || !__instance.IsWalkable()
+                || (__instance.rearConnection && __instance.rearConnection.occupied))return true;
+            __instance.Enter(__0);
+            __0.SetPosition(__instance.enterPosition.position);
+            // Standalone cab entry skips the pilot animation that normally restores locomotion.
+            __0.playerController.SetEnabled(true);
+            AccessTools.Method(typeof(PlayerController),"HandleControllerState").Invoke(__0.playerController,null);
+            return false;
+        }
+    }
+    [HarmonyPatch(typeof(SeaTruckMotor),"OnClickSteeringWheel")]
+    static class SharedWheel{
+        static readonly System.Reflection.MethodInfo click=AccessTools.Method(typeof(SeaTruckMotor),"OnClickSteeringWheel");
+        static bool Prefix(SeaTruckMotor __instance,HandTargetEventData __0){
+            if(Fleet.Active==null || !Fleet.Active.SharedCab(__instance.truckSegment) || !Player.main.IsInside())return true;
+            return Fleet.Active.Board(__instance,()=>click.Invoke(__instance,new object[]{__0}));
+        }
     }
     [HarmonyPatch(typeof(SeaTruckMotor),"StartPiloting")]static class TruckSeat{static bool Prefix(SeaTruckMotor __instance){return Fleet.Active==null||Fleet.Active.Board(__instance,()=>__instance.StartPiloting());}}
     [HarmonyPatch(typeof(Hoverbike),"EnterVehicle")]static class BikeSeat{static bool Prefix(Hoverbike __instance){return Fleet.Active==null||Fleet.Active.Board(__instance,()=>__instance.EnterVehicle());}}

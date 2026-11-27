@@ -42,7 +42,7 @@ internal static class Files
                 {
                     string digest=Hash(old);
                     if(digest==Hash(next))continue;
-                    if(!(entry.Name=="DiveLink.dll" && (digest=="57E13EAFB60B64F7E3474A8B356801F5FD486EFC08E57A33812D491BAD8E3368" || digest=="F9B24A9D5B4C639B366F340DCD659FCBD3497E284B545A5BA9A995C2751CCCF1" || digest=="5F732058B14922C2804C9C14E90E95401BB92EB36F954FC640187458CC091079" || digest=="062812A6C4DFE9796FCB653011AAABD870CFF291039A1439DEC96953CD72C921")))
+                    if(!(entry.Name=="DiveLink.dll" && (digest=="1F73E2A00777173E31A45FDE37E375C6AEF824972D1052F304A1409A2F65D083" || digest=="57E13EAFB60B64F7E3474A8B356801F5FD486EFC08E57A33812D491BAD8E3368" || digest=="F9B24A9D5B4C639B366F340DCD659FCBD3497E284B545A5BA9A995C2751CCCF1" || digest=="5F732058B14922C2804C9C14E90E95401BB92EB36F954FC640187458CC091079" || digest=="062812A6C4DFE9796FCB653011AAABD870CFF291039A1439DEC96953CD72C921")))
                         throw new IOException("В папке уже есть другая версия файла "+entry.FullName+". Установка остановлена до записи.");
                 }
                 changes[path]=next;originals[path]=old;
