@@ -52,6 +52,11 @@ namespace BelowZeroDive
             var id=c.GetComponent<UniqueIdentifier>();return id==null||string.IsNullOrEmpty(id.Id)?null:CargoStore.Id(id.Id);
         }
         static bool IsLocker(Constructable c){return c!=null&&c.constructed&&(c.techType==TechType.Locker||c.techType==TechType.SmallLocker);}
+        Vector3 BoxPosition(BoxView box){
+            StorageContainer bin;
+            if(local.TryGetValue(box.id,out bin) && bin && bin.GetComponentInParent<SeaTruckSegment>())return bin.transform.position;
+            return Fleet.Active==null?box.pos:Fleet.Active.BoxPosition(box.id,box.pos);
+        }
         static float Range(Vector3 pos){return Player.main==null?float.MaxValue:(Player.main.transform.position-pos).sqrMagnitude;}
         static string Bag(string id){return "P"+id;}
         static string Box(string id){return "B"+id;}
@@ -66,7 +71,7 @@ namespace BelowZeroDive
                 else {
                     Clean(Inventory.main.container,false,"",0);
                     if(view!=null && link.Visible && command=="."){
-                        var offer=escrow.Offers.Values.FirstOrDefault(o=>!o.Done && o.World==view.world && ((Together&&o.Box==link.PeerProfile)||view.boxes.Any(b=>b.id==o.Box && Range(b.pos)<=25)));
+                        var offer=escrow.Offers.Values.FirstOrDefault(o=>!o.Done && o.World==view.world && ((Together&&o.Box==link.PeerProfile)||view.boxes.Any(b=>b.id==o.Box && Range(BoxPosition(b))<=25)));
                         if(offer!=null)SendOffer(offer,offer.Box);
                     }
                 }
@@ -168,7 +173,7 @@ namespace BelowZeroDive
             response=f[0]+",no";
             if(FriendCommand(diver,f,v))return;
             BoxView box;
-            if(!nearby.TryGetValue(f[2],out box)||!store.Shared(box.id)||(pos-box.pos).sqrMagnitude>25)return;
+            if(!nearby.TryGetValue(f[2],out box)||!store.Shared(box.id)||(pos-BoxPosition(box)).sqrMagnitude>25)return;
             CargoItem i=store.Find(f[3]);
             if(f[5].StartsWith("offer:",StringComparison.Ordinal)){
                 string kind=f[5].Substring(6);

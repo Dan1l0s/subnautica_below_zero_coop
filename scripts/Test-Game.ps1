@@ -1,5 +1,6 @@
-﻿param([Parameter(Mandatory)][string]$GameDirectory,[switch]$Pair,[switch]$Visible=$Pair,[int]$TimeoutSeconds=150)
+﻿param([Parameter(Mandatory)][string]$GameDirectory,[switch]$Pair,[switch]$OtherVehicles,[switch]$Visible,[int]$TimeoutSeconds=150)
 $ErrorActionPreference='Stop'
+if($OtherVehicles){$Pair=$true}
 $repo=Split-Path $PSScriptRoot -Parent
 & "$repo/build.ps1" -GameDirectory $GameDirectory -CompileTests
 $tag='DiveQA-'+[guid]::NewGuid().ToString('N').Substring(0,12)
@@ -42,6 +43,7 @@ function Set-TestWindow($job){
     }
 }
 try{
+    $env:DIVELINK_QA_VEHICLES=if($OtherVehicles){'1'}else{'0'}
     $env:SteamAppId='848450';$env:SteamGameId='848450';$env:DIVELINK_QA_SIGNALS=$test.FullName
     $sessionCode=[guid]::NewGuid().ToString('N').Substring(0,16)
     foreach($role in $roles){
@@ -59,15 +61,18 @@ try{
         foreach($f in Get-ChildItem $GameDirectory -File|Where-Object Extension -in '.dll','.exe'){Copy-Item -LiteralPath $f.FullName -Destination $dir}
         Copy-Item "$repo/build/payload/*" $dir -Recurse -Force
         New-Item -Type Directory -Force "$dir/SNAppData/SavedGames","$dir/BepInEx/config"|Out-Null
+        New-Item -Type Directory -Force "$dir/BepInEx/patchers"|Out-Null
+        Copy-Item "$repo/build/SilentAudio.dll" "$dir/BepInEx/patchers/"
         if($Pair){
             Copy-Item "$repo/build/PairQA.dll" "$dir/BepInEx/plugins/"
             $mode=if($role -eq 'host'){'host'}else{'join'}
             [IO.File]::WriteAllLines("$dir/BepInEx/config/DiveLinkLaunch.txt",@($mode,'127.0.0.1',$sessionCode))
         }else{Copy-Item "$repo/build/GameQA.dll" "$dir/BepInEx/plugins/"}
-        $display=if($Visible){"-screen-fullscreen 0 -screen-width $width -screen-height $height"}else{"-batchmode -nographics"}
+        $display=if($Visible){"-screen-fullscreen 0 -screen-width $width -screen-height $height"}else{"-batchmode -nographics -noaudio"}
         $style=if($Visible){'Normal'}else{'Hidden'}
         $proc=Start-Process "$dir/SubnauticaZero.exe" -ArgumentList "$display -job-worker-count 4 -logFile $tag.log" -WorkingDirectory $dir -WindowStyle $style -PassThru
         $jobs+=@{proc=$proc;dir=$dir;role=$role}
+        if(!$Visible -and !$proc.HasExited){$proc.PriorityClass=[Diagnostics.ProcessPriorityClass]::BelowNormal}
         if($Visible){
             $limit=[DateTime]::UtcNow.AddSeconds(20)
             do{$proc.Refresh();if($proc.MainWindowHandle -ne 0){break};Start-Sleep -Milliseconds 200}while(!$proc.HasExited -and [DateTime]::UtcNow -lt $limit)
@@ -97,5 +102,5 @@ try{
     foreach($p in Get-CimInstance Win32_Process -Filter "Name='SubnauticaZero.exe'"){
         if($p.ExecutablePath -in $expected -and $p.CommandLine.Contains($tag)){Stop-Process -Id $p.ProcessId -Force}
     }
-    Remove-Item Env:DIVELINK_QA_ROLE,Env:DIVELINK_QA_SIGNALS,Env:DIVELINK_QA_WIDTH,Env:DIVELINK_QA_HEIGHT -ErrorAction SilentlyContinue
+    Remove-Item Env:DIVELINK_QA_ROLE,Env:DIVELINK_QA_SIGNALS,Env:DIVELINK_QA_WIDTH,Env:DIVELINK_QA_HEIGHT,Env:DIVELINK_QA_VEHICLES -ErrorAction SilentlyContinue
 }

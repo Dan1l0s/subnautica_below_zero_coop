@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Collections.Generic;
 using System.Collections;
 using BepInEx;
 using HarmonyLib;
@@ -24,16 +25,23 @@ public class PairQA:BaseUnityPlugin
     void Awake(){
         int.TryParse(Environment.GetEnvironmentVariable("DIVELINK_QA_WIDTH"),out windowWidth);
         int.TryParse(Environment.GetEnvironmentVariable("DIVELINK_QA_HEIGHT"),out windowHeight);
+        if(windowWidth==0){Application.targetFrameRate=40;}
         Application.runInBackground=true;
         root=Paths.GameRootPath;signals=Environment.GetEnvironmentVariable("DIVELINK_QA_SIGNALS");role=Environment.GetEnvironmentVariable("DIVELINK_QA_ROLE");
         Directory.CreateDirectory(Path.Combine(root,"saves"));Directory.CreateDirectory(Path.Combine(root,"temp"));
         var h=new Harmony("local.divelink.qa.isolated");
+        // Batch-mode clients have no OS cursor lock. Feed focus only during the scripted helm input.
+        if(windowWidth==0)h.Patch(AccessTools.Method(typeof(AvatarInputHandler),"IsEnabled"),postfix:new HarmonyMethod(typeof(PairQA),"FocusedHelm"));
+        h.Patch(AccessTools.Method(typeof(GameInput),"GetLookDelta"),postfix:new HarmonyMethod(typeof(PairQA),"Steer"));
         h.Patch(AccessTools.Constructor(typeof(UserStoragePC),new[]{typeof(string)}),prefix:new HarmonyMethod(typeof(PairQA),"PathPatch"));
         h.Patch(AccessTools.PropertyGetter(typeof(PlatformUtils),"temporaryCachePath"),prefix:new HarmonyMethod(typeof(PairQA),"Cache"));
     }
     void Signal(string tag){File.WriteAllText(Path.Combine(signals,tag),DateTime.UtcNow.ToString("O"));Logger.LogInfo(tag);}
     bool Has(string tag){return File.Exists(Path.Combine(signals,tag));}
     static readonly Vector3 site=new Vector3(45,-9,-75);
+    static bool steering;
+    static void FocusedHelm(ref bool __result){if(steering)__result=true;}
+    static void Steer(ref Vector2 __result){if(steering)__result=new Vector2(20,0);}
     static Vector3 walkInput;
     static void Walk(PlayerMotor __instance,ref Vector3 ___movementInputDirection){
         if(walkInput!=Vector3.zero && __instance==Player.main.groundMotor && __instance.canControl &&
@@ -44,6 +52,10 @@ public class PairQA:BaseUnityPlugin
     }
     static void PressContinue(ref bool __result){__result=true;}
     IEnumerator Start(){
+        FMOD.OUTPUTTYPE output;
+        if(FMODUnity.RuntimeManager.CoreSystem.getOutput(out output)!=FMOD.RESULT.OK || output!=FMOD.OUTPUTTYPE.NOSOUND)
+            throw new Exception("QA audio output must be NOSOUND");
+        Logger.LogInfo("QA_AUDIO_NOSOUND");
         Signal(role+"-started");
         while(!FindObjectOfType<uGUI_MainMenu>() || PlatformUtils.main==null)yield return null;
         Signal(role+"-menu");
@@ -65,7 +77,87 @@ public class PairQA:BaseUnityPlugin
         Signal(role+"-world");
         while(Fleet.Active==null||Construction.Active==null||Construction.Active.World==null)yield return null;
         Signal(role+"-ready");
+        if(Environment.GetEnvironmentVariable("DIVELINK_QA_VEHICLES")=="1"){
+            yield return OtherVehicles();yield break;
+        }
+        yield return SharedHarvest();
         if(role=="host")yield return Host();else yield return Guest();
+    }
+    static void BoardOther(Component vehicle){
+        var suit=vehicle as Exosuit;
+        if(suit)suit.EnterVehicle(Player.main,true,false);else ((Hoverbike)vehicle).EnterVehicle();
+    }
+    static bool PilotsOther(Component vehicle){
+        var suit=vehicle as Exosuit;
+        return suit?Player.main.GetVehicle()==suit:((Hoverbike)vehicle).GetPilotingCraft();
+    }
+    static void LeaveOther(Component vehicle){
+        var bike=vehicle as Hoverbike;
+        if(bike)bike.ExitVehicle();else Player.main.ExitLockedMode(false,true,null);
+    }
+    IEnumerator OtherVehicles(){
+        foreach(var tech in new[]{TechType.Exosuit,TechType.Hoverbike}){
+            string tag=tech.ToString();
+            Component craft=null;
+            if(role=="host"){
+                var asset=CraftData.GetPrefabForTechTypeAsync(tech,false);yield return asset;
+                var obj=Instantiate(asset.GetResult(),site+Vector3.right*8,Quaternion.identity);
+                LargeWorldEntity.Register(obj);
+                craft=tech==TechType.Exosuit?(Component)obj.GetComponentInChildren<Exosuit>():obj.GetComponentInChildren<Hoverbike>();
+                Signal(tag+"-spawned");
+            }else{
+                while(!Has(tag+"-spawned")||!craft){craft=tech==TechType.Exosuit?(Component)FindObjectOfType<Exosuit>():FindObjectOfType<Hoverbike>();yield return null;}
+            }
+            Player.main.ExitCurrentInterior();Player.main.SetPosition(craft.transform.position+Vector3.right);
+            yield return new WaitForSecondsRealtime(.75f);
+            if(role=="guest"){
+                BoardOther(craft);float end=Time.realtimeSinceStartup+5;
+                while(!PilotsOther(craft)&&Time.realtimeSinceStartup<end)yield return null;
+                Check(PilotsOther(craft),tag+"-pilot");
+                while(!Has("host-"+tag+"-excluded"))yield return null;
+                LeaveOther(craft);yield return new WaitForSecondsRealtime(1);
+                Check(!PilotsOther(craft),tag+"-released");
+                while(!Has("host-"+tag+"-pilot"))yield return null;
+            }else{
+                while(!Has("guest-"+tag+"-pilot"))yield return null;
+                BoardOther(craft);Check(!PilotsOther(craft),tag+"-excluded");
+                while(!Has("guest-"+tag+"-released"))yield return null;
+                yield return new WaitForSecondsRealtime(.5f);Player.main.SetPosition(craft.transform.position+Vector3.right);
+                BoardOther(craft);Check(PilotsOther(craft),tag+"-pilot");
+                LeaveOther(craft);yield return new WaitForSecondsRealtime(1);
+            }
+        }
+        Signal(role+"-pass");
+    }
+    IEnumerator SharedHarvest(){
+        var kinds=new[]{TechType.Quartz,TechType.Salt,TechType.Titanium,TechType.Copper,TechType.Diamond,TechType.Lithium,TechType.Magnetite};
+        var pickups=new List<Pickupable>();
+        for(int i=0;i<kinds.Length;i++){
+            var prefab=CraftData.GetPrefabForTechTypeAsync(kinds[i],false);yield return prefab;
+            var go=Instantiate(prefab.GetResult(),site+new Vector3(i*.35f,1,1),Quaternion.identity);
+            var rb=go.GetComponent<Rigidbody>();if(rb)rb.isKinematic=true;
+            pickups.Add(go.GetComponent<Pickupable>());
+        }
+        Player.main.SetPosition(site);
+        yield return new WaitForSecondsRealtime(2);
+        Signal(role+"-minerals-ready");
+        while(!Has("host-minerals-ready")||!Has("guest-minerals-ready"))yield return null;
+        if(role=="guest"){
+            for(int i=0;i<kinds.Length;i++){
+                int before=Inventory.main.container.GetCount(kinds[i]);
+                Inventory.main.Pickup(pickups[i],false);
+                float limit=Time.realtimeSinceStartup+6;
+                while(Inventory.main.container.GetCount(kinds[i])==before&&Time.realtimeSinceStartup<limit)yield return null;
+                if(Inventory.main.container.GetCount(kinds[i])!=before+1)throw new Exception("Shared pickup "+kinds[i]);
+            }
+            Signal("guest-harvested-seven");
+        }else{
+            while(!Has("guest-harvested-seven"))yield return null;
+            foreach(var pickup in pickups){
+                if(pickup.gameObject.activeSelf || Inventory.main.Pickup(pickup,false))throw new Exception("Duplicate world pickup "+pickup.name);
+            }
+            Signal("host-harvested-once");
+        }
     }
     static StationView View(){
         var station=SharedStation.Active;
@@ -74,29 +166,113 @@ public class PairQA:BaseUnityPlugin
     static int Quartz(){return Inventory.main.container.GetCount(TechType.Quartz);}
     void Check(bool ok,string stage){if(!ok)throw new Exception(role+" failed "+stage);Signal(role+"-"+stage);}
     IEnumerator Drive(SeaTruckMotor motor,Vector3 direction){
-        var origin=motor.transform.position;
+        var startHeading=motor.transform.rotation;
+        float end=Time.realtimeSinceStartup+6;
+        steering=true;
+        try{
+            while(Quaternion.Angle(startHeading,motor.transform.rotation)<30 && Time.realtimeSinceStartup<end)yield return null;
+        }finally{steering=false;}
+        float angle=Quaternion.Angle(startHeading,motor.transform.rotation);
+        if(angle<30)throw new Exception(role+" native steering failed, angle="+angle+" kinematic="+motor.useRigidbody.isKinematic+" power="+AccessTools.Method(typeof(SeaTruckMotor),"IsPowered").Invoke(motor,null)+" input="+AvatarInputHandler.main.IsEnabled()+" canTurn="+AccessTools.Method(typeof(SeaTruckMotor),"CanTurn").Invoke(motor,null)+" underAttack="+motor.truckSegment.underCreatureAttack+" y="+motor.transform.position.y);
+        Signal(role+"-steered-by-input");
+        motor.useRigidbody.angularVelocity=Vector3.zero;
+        var origin=motor.transform.position;var initial=motor.transform.rotation;
         for(int i=1;i<=30;i++){
             if(!motor.IsPiloted())throw new Exception(role+" lost helm in transit");
-            motor.transform.position=origin+direction*(i*.2f);
+            float a=i*Mathf.PI/15f;
+            motor.transform.SetPositionAndRotation(origin+direction*(i*.2f),initial*Quaternion.Euler(38*Mathf.Sin(a),i*12f,i*12f));
             yield return new WaitForSeconds(.12f);
         }
+        var finish=motor.transform.position;
+        if(Vector3.Distance(origin,finish)<5.5f)throw new Exception("Driver course incomplete");
+        File.WriteAllBytes(Path.Combine(signals,role+"-destination"),
+            BitConverter.GetBytes(finish.x).Concat(BitConverter.GetBytes(finish.y)).Concat(BitConverter.GetBytes(finish.z)).ToArray());
         Signal(role+"-finished-course");
     }
-    IEnumerator ObserveRide(SeaTruckMotor motor,Vector3 offset,string driver){
-        float limit=Time.realtimeSinceStartup+15;
+    IEnumerator ObserveRide(SeaTruckMotor motor,SeaTruckSegment room,Vector3 offset,string driver){
+        float limit=Time.realtimeSinceStartup+23;
         Vector3 start=motor.transform.position;
-        float distance=0,error=0;
-        var bounds=AccessTools.Method(typeof(SeaTruckSegment),"IsPlayerInBounds");
+        float distance=0,error=0,tilt=0,arrival=float.PositiveInfinity,missSince=-1,maxMiss=0;
+
         do{
-            if(!(bool)bounds.Invoke(motor.truckSegment,null))throw new Exception(role+" physically outside cabin");
+            Physics.SyncTransforms();
+            var body=Player.main.GetComponent<CharacterController>();
+            var area=OrientedBounds.ToWorldBounds(room.transform,room.interiorBounds);
+            var hits=Physics.OverlapBox(area.position,area.extents,area.rotation,1<<body.gameObject.layer,QueryTriggerInteraction.Collide);
+            var point=room.transform.InverseTransformPoint(Player.main.transform.position);
+            bool center=OrientedBounds.Contains(room.interiorBounds,point);
+            bool overlap=hits.Any(hit=>hit==body || hit.GetComponentInParent<Player>()==Player.main);
+            if(overlap)missSince=-1;
+            else if(missSince<0)missSince=Time.realtimeSinceStartup;
+            else maxMiss=Mathf.Max(maxMiss,Time.realtimeSinceStartup-missSince);
+            bool capsule=OrientedBounds.Contains(room.interiorBounds,room.transform.InverseTransformPoint(body.bounds.center));
+            if(!center || !capsule || !body.enabled || maxMiss>.12f)
+                throw new Exception(role+" outside "+room.name+" point="+point+" origin="+offset+" center="+room.interiorBounds.position+" extents="+room.interiorBounds.extents+" body="+body.enabled+" colliderLocal="+room.transform.InverseTransformPoint(body.bounds.center)+" worldBox="+room.transform.InverseTransformPoint(area.position)+" half="+area.extents+" worldContains="+OrientedBounds.Contains(area,Player.main.transform.position)+" hits="+hits.Length+" rotation="+motor.transform.eulerAngles);
             if((Player.main.currentInterior as SeaTruckSegment)!=motor.truckSegment || motor.IsPiloted())
                 throw new Exception(role+" lost passenger state in transit");
-            error=Mathf.Max(error,Vector3.Distance(offset,motor.transform.InverseTransformPoint(Player.main.transform.position)));
+            error=Mathf.Max(error,Vector3.Distance(offset,room.transform.InverseTransformPoint(Player.main.transform.position)));
             distance=Mathf.Max(distance,Vector3.Distance(start,motor.transform.position));
-            yield return null;
-        }while((!Has(driver+"-finished-course")||distance<5) && Time.realtimeSinceStartup<limit);
-        Logger.LogInfo("Passenger course "+driver+" travel="+distance+" max relative displacement="+error);
-        if(distance<5 || error>1f || !Has(driver+"-finished-course"))throw new Exception(role+" passenger displacement on course: "+error+" travel="+distance);
+            tilt=Mathf.Max(tilt,Vector3.Angle(motor.transform.up,Vector3.up));
+            if(Has(driver+"-finished-course")){
+                var b=File.ReadAllBytes(Path.Combine(signals,driver+"-destination"));
+                arrival=Vector3.Distance(motor.transform.position,new Vector3(BitConverter.ToSingle(b,0),BitConverter.ToSingle(b,4),BitConverter.ToSingle(b,8)));
+            }
+            yield return new WaitForFixedUpdate();
+        }while((arrival>.4f) && Time.realtimeSinceStartup<limit);
+        Logger.LogInfo("Passenger course "+driver+" travel="+distance+" longest physics-query gap="+maxMiss+" tilt="+tilt+" destination error="+arrival+" max relative displacement="+error);
+        if(arrival>.4f || tilt<120f || error>1f || !Has(driver+"-finished-course"))throw new Exception(role+" passenger displacement on course: "+error+" travel="+distance);
+    }
+    static List<SeaTruckSegment> Train(SeaTruckMotor motor){
+        var parts=new List<SeaTruckSegment>();motor.truckSegment.GetTruckChain(parts);return parts;
+    }
+    IEnumerator WalkCorridor(SeaTruckMotor motor,int last){
+        var chain=Train(motor);
+        if(chain.Count!=3 || !chain[1].GetComponentInChildren<StorageContainer>(true) ||
+            !chain[2].GetComponentInChildren<Bed>(true))throw new Exception("Incomplete module chain");
+        var player=Player.main;
+        yield return new WaitForSeconds(1);
+        var controller=player.GetComponent<CharacterController>();
+        for(int i=1;i<=last;i++){
+            var room=chain[i];var target=room.transform.TransformPoint(room.interiorBounds.position);
+            float until=Time.realtimeSinceStartup+10;
+            while(Time.realtimeSinceStartup<until){
+                var step=Vector3.ProjectOnPlane(target-player.transform.position,Vector3.up);
+                if(step.magnitude<.65f)break;
+                controller.Move(Vector3.ClampMagnitude(step,2.5f*Time.deltaTime));yield return null;
+            }
+            if(!(bool)AccessTools.Method(typeof(SeaTruckSegment),"IsPlayerInBounds").Invoke(room,null))
+                throw new Exception("Blocked corridor at module "+i+" passenger="+room.transform.InverseTransformPoint(player.transform.position)+" target="+room.interiorBounds.position);
+            var end=room.transform.InverseTransformPoint(player.transform.position);
+            Logger.LogInfo("Module "+i+" local="+end+" center="+room.interiorBounds.position+" extents="+room.interiorBounds.extents);
+            if(!OrientedBounds.Contains(room.interiorBounds,end))throw new Exception("Corridor ended outside room");
+            Signal(role+"-walked-module-"+i);
+            if(i==1)yield return ModuleLocker(room);
+        }
+    }
+    IEnumerator ModuleLocker(SeaTruckSegment room){
+        if(role=="host"){
+            var bins=room.GetComponentsInChildren<StorageContainer>(true);
+            var ids=bins.Where(bin=>bin.storageRoot).Select(bin=>CargoStore.Id(bin.storageRoot.Id)).ToArray();
+            while(!View().boxes.Any(box=>Array.IndexOf(ids,box.id)>=0))yield return null;
+            var target=View().boxes.Where(box=>Array.IndexOf(ids,box.id)>=0).OrderBy(box=>Vector3.Distance(box.pos,Player.main.transform.position)).First();
+            var quartz=Inventory.main.container.GetItems(TechType.Quartz).First().item;
+            AccessTools.Method(typeof(SharedStation),"OfferNative").Invoke(SharedStation.Active,new object[]{quartz,target.id});
+            while(!View().items.Any(item=>item.owner=="B"+target.id&&item.kind=="Quartz"))yield return null;
+            File.WriteAllText(Path.Combine(signals,"module-box"),target.id);
+            Signal("host-filled-module");
+        }else{
+            var box=File.ReadAllText(Path.Combine(signals,"module-box"));
+            while(!View().items.Any(entry=>entry.owner=="B"+box&&entry.kind=="Quartz"))yield return null;
+            var liveDoor=Fleet.Active.BoxPosition(box,Vector3.positiveInfinity);
+            if(!room.GetComponentsInChildren<StorageContainer>(true).Any(bin=>Vector3.Distance(bin.transform.position,liveDoor)<.05f))
+                throw new Exception("Module locker position does not follow its prefab");
+            var item=View().items.Single(entry=>entry.owner=="B"+box&&entry.kind=="Quartz");
+            int before=Quartz();
+            yield return new WaitForSecondsRealtime(.5f);
+            AccessTools.Method(typeof(SharedStation),"Request").Invoke(SharedStation.Active,new object[]{box,item.id,item.version,"take"});
+            while(Quartz()==before)yield return null;
+            Check(Quartz()==before+1,"took-module-quartz");
+        }
     }
     IEnumerator Host(){
         yield return Base.InitializeAsync();yield return BaseGhost.InitializeAsync();
@@ -109,6 +285,16 @@ public class PairQA:BaseUnityPlugin
         var req=CraftData.GetPrefabForTechTypeAsync(TechType.SeaTruck,false);yield return req;
         var truck=Instantiate(req.GetResult(),site+Vector3.back*12,Quaternion.identity).GetComponentInChildren<SeaTruckMotor>();
         if(!truck)throw new Exception("missing motor");LargeWorldEntity.Register(truck.gameObject);
+        foreach(var socket in truck.GetComponentsInChildren<EnergyMixin>(true)){
+            if(!socket.GetBatteryGameObject())yield return socket.SetBatteryAsync(TechType.PowerCell,1,new TaskResult<InventoryItem>());
+        }
+        var previous=truck.truckSegment;
+        foreach(var type in new[]{TechType.SeaTruckStorageModule,TechType.SeaTruckSleeperModule}){
+            var part=CraftData.GetPrefabForTechTypeAsync(type,false);yield return part;
+            var module=Instantiate(part.GetResult(),previous.transform.position-previous.transform.forward*6,previous.transform.rotation).GetComponent<SeaTruckSegment>();
+            LargeWorldEntity.Register(module.gameObject);module.frontConnection.SetConnectedTo(previous.rearConnection);
+            previous=module;
+        }
         Signal("host-built");
         while(!Has("guest-locker")||!FindObjectsOfType<Constructable>().Any(c=>c.techType==TechType.SmallLocker&&c.constructed&&c.GetComponentInParent<Base>()==b))yield return null;
         Signal("host-received-locker");
@@ -130,10 +316,11 @@ public class PairQA:BaseUnityPlugin
         truck.truckSegment.EnterHatch(Player.main);
         Check((Player.main.currentInterior as SeaTruckSegment)==truck.truckSegment && !truck.IsPiloted(),"passenger");
         yield return new WaitForSeconds(1.5f);
-        Vector3 local=truck.transform.InverseTransformPoint(Player.main.transform.position);
+        yield return WalkCorridor(truck,1);
+        var storeRoom=Train(truck)[1];Vector3 local=storeRoom.transform.InverseTransformPoint(Player.main.transform.position);
         Signal("move-now");
-        yield return ObserveRide(truck,local,"guest");
-        Check((Player.main.currentInterior as SeaTruckSegment)==truck.truckSegment && Vector3.Distance(local,truck.transform.InverseTransformPoint(Player.main.transform.position))<2,"rode-with-guest");
+        yield return ObserveRide(truck,storeRoom,local,"guest");
+        Check((Player.main.currentInterior as SeaTruckSegment)==truck.truckSegment && Vector3.Distance(local,storeRoom.transform.InverseTransformPoint(Player.main.transform.position))<2,"rode-with-guest");
         Wheel(truck);if(truck.IsPiloted())throw new Exception("second driver admitted");Signal("host-denied-second-seat");
         while(!Has("guest-left-seat"))yield return null;
         yield return new WaitForSecondsRealtime(4);
@@ -142,6 +329,13 @@ public class PairQA:BaseUnityPlugin
         while(!Has("guest-on-board"))yield return null;
         yield return Drive(truck,Vector3.forward);
         while(!Has("guest-rode-with-host"))yield return null;
+        while(!Has("guest-swims-after-fall"))yield return null;
+        var tail=Train(truck)[2];var cargo=Train(truck)[1];
+        tail.frontConnection.Disconnect();
+        tail.transform.position-=truck.transform.forward*3;
+        while(!Has("guest-saw-detach"))yield return null;
+        tail.frontConnection.SetConnectedTo(cargo.rearConnection);
+        while(!Has("guest-saw-reattach"))yield return null;
         Signal("host-pass");
     }
     IEnumerator Guest(){
@@ -180,6 +374,7 @@ public class PairQA:BaseUnityPlugin
         var motor=FindObjectsOfType<SeaTruckMotor>().OrderBy(m=>(m.transform.position-site).sqrMagnitude).FirstOrDefault();
         if(!motor)throw new Exception("missing guest SeaTruck");
         Player.main.SetCurrentSub(null);Player.main.SetPosition(motor.transform.position+Vector3.up);
+        while(Train(motor).Count!=3)yield return null;
         motor.truckSegment.EnterHatch(Player.main);
         yield return new WaitForSecondsRealtime(.5f);Wheel(motor);
         limit=Time.realtimeSinceStartup+5;while(!motor.IsPiloted()&&Time.realtimeSinceStartup<limit)yield return null;
@@ -191,6 +386,7 @@ public class PairQA:BaseUnityPlugin
         while(motor.IsPiloted())yield return null;
         Signal("guest-left-seat");while(!Has("host-took-released-seat"))yield return null;
         Player.main.ExitCurrentInterior();Player.main.SetPosition(motor.transform.position+Vector3.up);
+        while(Train(motor).Count!=3)yield return null;
         motor.truckSegment.EnterHatch(Player.main);
         Check((Player.main.currentInterior as SeaTruckSegment)==motor.truckSegment && !motor.IsPiloted(),"passenger");
         var frame=motor.transform;
@@ -219,9 +415,26 @@ public class PairQA:BaseUnityPlugin
         var stride=offset-before;stride.y=0;
         Logger.LogInfo("Passenger stride="+stride+" mode="+Player.main.GetMode()+" scale="+Time.timeScale);
         Check(stride.magnitude>.1f && (Player.main.currentInterior as SeaTruckSegment)==motor.truckSegment,"walked-in-cab");
+        yield return WalkCorridor(motor,2);
+        var sleeper=Train(motor)[2];offset=sleeper.transform.InverseTransformPoint(Player.main.transform.position);
         Signal("guest-on-board");
-        yield return ObserveRide(motor,offset,"host");
+        yield return ObserveRide(motor,sleeper,offset,"host");
         Signal("guest-rode-with-host");
+        Player.main.SetPosition(motor.transform.position+Vector3.right*20+Vector3.down*5);
+        yield return new WaitForSeconds(2);
+        Check(Player.main.currentInterior==null && Player.main.IsUnderwaterForSwimming() &&
+            !Player.main.groundMotor.isActiveAndEnabled,"swims-after-fall");
+        while(Train(motor).Count!=2)yield return null;
+        Check(!sleeper.frontConnection.occupied,"saw-detach");
+        while(Train(motor).Count!=3)yield return null;
+        Check(Train(motor)[2]==sleeper,"saw-reattach");
+        Player.main.SetPosition(motor.transform.position+Vector3.up);
+        motor.truckSegment.EnterHatch(Player.main);
+        var above=motor.transform.position+Vector3.right*20;above.y=Ocean.GetOceanLevel()+24;
+        Player.main.SetPosition(above);
+        yield return new WaitForSeconds(1);
+        Check(Player.main.currentInterior==null && Player.main.transform.position.y>Ocean.GetOceanLevel() &&
+            !Player.main.IsUnderwaterForSwimming(),"air-after-fall");
         Signal("guest-pass");
     }
 }

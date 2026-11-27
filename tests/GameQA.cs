@@ -20,6 +20,10 @@ public class DiveQA : BaseUnityPlugin
     patcher.Patch(AccessTools.PropertyGetter(typeof(PlatformUtils),"temporaryCachePath"),prefix:new HarmonyMethod(typeof(DiveQA),"CachePath"));
  }
  IEnumerator Start(){
+        FMOD.OUTPUTTYPE output;
+        if(FMODUnity.RuntimeManager.CoreSystem.getOutput(out output)!=FMOD.RESULT.OK || output!=FMOD.OUTPUTTYPE.NOSOUND)
+            throw new Exception("QA audio output must be NOSOUND");
+        Logger.LogInfo("QA_AUDIO_NOSOUND");
   yield return new WaitForSecondsRealtime(4);
   Logger.LogInfo("QA_BEGIN");
   var locker=CraftData.GetPrefabForTechTypeAsync(TechType.Locker,false);yield return locker;

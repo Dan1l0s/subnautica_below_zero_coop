@@ -134,13 +134,13 @@ namespace BelowZeroDive
         void Interaction(){
             if(panel){
                 if(Input.GetKeyDown(KeyCode.E)||Input.GetKeyDown(KeyCode.Escape)||
-                    (focus==link.PeerProfile && !Together)||(focus!=link.PeerProfile && (view==null||!view.boxes.Any(b=>b.id==focus&&Range(b.pos)<=25))))Close();
+                    (focus==link.PeerProfile && !Together)||(focus!=link.PeerProfile && (view==null||!view.boxes.Any(b=>b.id==focus&&Range(BoxPosition(b))<=25))))Close();
                 return;
             }
             look=null;
             if(view==null||Camera.main==null||(store==null&&!link.Visible)||Time.timeScale==0||Player.main.GetPDA().isInUse)return;
             var cam=Camera.main;float best=float.MaxValue;
-            foreach(var b in view.boxes)if(Range(b.pos)<=25 && Pick(b.pos+Vector3.up*.55f,.95f,cam,ref best))look=b.id;
+            foreach(var b in view.boxes)if(Range(BoxPosition(b))<=25 && Pick(BoxPosition(b)+Vector3.up*.55f,.95f,cam,ref best))look=b.id;
             if(Together && Pick(Point(link.Remote)+Vector3.up*.4f,.75f,cam,ref best))look=link.PeerProfile;
             if(look!=null&&Input.GetKeyDown(KeyCode.E))Open(look);
         }

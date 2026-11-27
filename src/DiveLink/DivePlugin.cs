@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace BelowZeroDive
 {
-    [BepInPlugin("local.belowzero.divelink", "Dive Link", "0.6.0")]
+    [BepInPlugin("local.belowzero.divelink", "Dive Link", "0.7.0")]
     public sealed class DivePlugin : BaseUnityPlugin
     {
         DiveLink link;
@@ -18,6 +18,7 @@ namespace BelowZeroDive
             string file=System.IO.Path.Combine(BepInEx.Paths.ConfigPath,"DiveLinkLaunch.txt");
             if(System.IO.File.Exists(file)){ launch=System.IO.File.ReadAllLines(file); System.IO.File.Delete(file); }
             Logger.LogInfo("Dive Link ready. Press F6 in a loaded world."); }
+        void LateUpdate(){if(Fleet.Active!=null)Fleet.Active.FollowFloor();}
         void Update()
         {
             bool inWorld = Player.main != null;
@@ -59,7 +60,7 @@ namespace BelowZeroDive
             bool paused=IngameMenu.main!=null && IngameMenu.main.selected;
             if(!menu && !paused)return;
             GUILayout.BeginArea(new Rect(15, 60, 380, 295), GUI.skin.box);
-            GUILayout.Label("Dive Link 0.6");
+            GUILayout.Label("Dive Link 0.7");
             if (link == null)
             {
                 if (GUILayout.Button("Создать сессию")) StartLink(true);

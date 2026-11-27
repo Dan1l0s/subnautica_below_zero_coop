@@ -25,7 +25,7 @@ namespace BelowZeroDive
     {
         public static Fleet Active;
         readonly bool host;readonly DiveLink link;readonly MonoBehaviour runner;
-        sealed class Craft{public string id;public Component c;public TechType tech;public readonly Helm helm=new Helm(); public bool freeze,oldKinematic,spawned;}
+        sealed class Craft{public string id;public Component c;public TechType tech;public readonly Helm helm=new Helm(); public bool freeze,oldKinematic,spawned; public StorageContainer[] bins;}
         readonly Dictionary<string,Craft> list=new Dictionary<string,Craft>();
         readonly HashSet<string> spawning=new HashSet<string>();
         readonly System.Diagnostics.Stopwatch clock=System.Diagnostics.Stopwatch.StartNew();
@@ -53,6 +53,7 @@ namespace BelowZeroDive
         static Component Get(GameObject obj,TechType type){
             if(type==TechType.SeaTruck)return obj.GetComponentInChildren<SeaTruckMotor>(true);
             if(type==TechType.Exosuit)return obj.GetComponentInChildren<Exosuit>(true);
+            if(IsModule(type))return obj.GetComponentInChildren<SeaTruckSegment>(true);
             return obj.GetComponentInChildren<Hoverbike>(true);
         }
         void Register(Component c,TechType tech){
@@ -60,15 +61,120 @@ namespace BelowZeroDive
             string key=CargoStore.Id(uid.Id);Craft existing;
             if(!list.TryGetValue(key,out existing)||existing.c!=c)list[key]=new Craft{id=key,c=c,tech=tech};
         }
+        static bool IsModule(TechType tech){
+            return tech==TechType.SeaTruckStorageModule || tech==TechType.SeaTruckSleeperModule ||
+                tech==TechType.SeaTruckFabricatorModule || tech==TechType.SeaTruckAquariumModule ||
+                tech==TechType.SeaTruckDockingModule || tech==TechType.SeaTruckTeleportationModule;
+        }
+        static string SegmentKey(SeaTruckSegment segment){
+            var id=segment.GetComponent<PrefabIdentifier>();return id?CargoStore.Id(id.Id):"";
+        }
+        static readonly Func<SeaTruckMotor,bool> StockPower=(Func<SeaTruckMotor,bool>)Delegate.CreateDelegate(typeof(Func<SeaTruckMotor,bool>),AccessTools.Method(typeof(SeaTruckMotor),"IsPowered"));
+        string Row(Craft craft){
+            var trailer=craft.c as SeaTruckSegment;
+            var row=craft.id+","+craft.tech+","+Pose(craft.c.transform);
+            var cab=craft.c as SeaTruckMotor;
+            if(cab)return row+","+(StockPower(cab)?"1":"0");
+            if(!trailer)return row;
+            var front=trailer.frontConnection.GetConnection();
+            if(craft.bins==null)craft.bins=trailer.GetComponentsInChildren<StorageContainer>(true);
+            var ids=craft.bins.Select(bin=>bin && bin.storageRoot && !string.IsNullOrEmpty(bin.storageRoot.Id)?CargoStore.Id(bin.storageRoot.Id):"-");
+            return row+","+(front?SegmentKey(front.truckSegment):"-")+","+string.Join(":",ids.ToArray());
+        }
         void Scan(){
-            foreach(var c in UnityEngine.Object.FindObjectsOfType<SeaTruckMotor>())Register(c,TechType.SeaTruck);
+            foreach(var c in UnityEngine.Object.FindObjectsOfType<SeaTruckMotor>())if(c.truckSegment && c.truckSegment.isMainCab)Register(c,TechType.SeaTruck);
+            foreach(var segment in UnityEngine.Object.FindObjectsOfType<SeaTruckSegment>()){
+                var tech=CraftData.GetTechType(segment.gameObject);if(!segment.isMainCab && IsModule(tech))Register(segment,tech);
+            }
             foreach(var c in UnityEngine.Object.FindObjectsOfType<Hoverbike>())Register(c,TechType.Hoverbike);
             foreach(var c in UnityEngine.Object.FindObjectsOfType<Exosuit>())Register(c,TechType.Exosuit);
             foreach(var k in list.Where(pair=>!pair.Value.c).Select(pair=>pair.Key).ToArray())list.Remove(k);
-            catalogBytes=System.Text.Encoding.ASCII.GetBytes("-"+string.Join(";",list.Values.Select(v=>v.id+","+v.tech+","+Pose(v.c.transform)).ToArray()));
+            catalogBytes=System.Text.Encoding.ASCII.GetBytes("-"+string.Join(";",list.Values.Select(Row).ToArray()));
+        }
+        readonly Dictionary<string,string> couplings=new Dictionary<string,string>();
+        readonly Dictionary<string,bool> remotePower=new Dictionary<string,bool>();
+        public bool PowerFor(SeaTruckMotor motor,ref bool powered){
+            if(host)return true;
+            var cab=list.Values.FirstOrDefault(craft=>craft.c==motor);
+            if(cab==null || !remotePower.TryGetValue(cab.id,out powered))return true;
+            return false;
+        }
+        readonly Dictionary<string,Transform> cargoDoors=new Dictionary<string,Transform>();
+        public Vector3 BoxPosition(string id,Vector3 fallback){
+            Transform door;return cargoDoors.TryGetValue(id,out door) && door?door.position:fallback;
+        }
+        readonly Dictionary<string,string[]> binIds=new Dictionary<string,string[]>();
+        void BindBins(string id,Craft craft){
+            string[] ids;
+            if(!binIds.TryGetValue(id,out ids))return;
+            if(craft.bins==null)craft.bins=craft.c.GetComponentsInChildren<StorageContainer>(true);
+            if(craft.bins.Length!=ids.Length)return;
+            for(int i=0;i<ids.Length;i++)if(CargoStore.Identifier(ids[i]) && craft.bins[i])cargoDoors[ids[i]]=craft.bins[i].transform;
+        }
+        readonly HashSet<string> catalogIds=new HashSet<string>();
+        readonly HashSet<string> removedModules=new HashSet<string>();
+        void RemoveModule(string id){
+            Craft craft;if(!list.TryGetValue(id,out craft))return;
+            var module=craft.c as SeaTruckSegment;
+            if(module){
+                if(module.rearConnection && module.rearConnection.occupied)module.rearConnection.Disconnect();
+                if(module.frontConnection && module.frontConnection.occupied)module.frontConnection.Disconnect();
+                if(craft.spawned)UnityEngine.Object.Destroy(module.gameObject);
+            }
+            string[] ids;if(binIds.TryGetValue(id,out ids)){foreach(var bin in ids)cargoDoors.Remove(bin);binIds.Remove(id);}
+            list.Remove(id);
+        }
+        void ConnectModules(){
+            if(!LargeWorldStreamer.main || !LargeWorldStreamer.main.IsReady() || !LargeWorldStreamer.main.globalRoot || LargeWorldStreamer.main.cellManager==null || SaveLoadManager.main==null || SaveLoadManager.main.isLoading)return;
+            foreach(var id in removedModules)RemoveModule(id);
+            removedModules.Clear();
+            foreach(var pair in couplings){
+                Craft part,lead;
+                if(!list.TryGetValue(pair.Key,out part))continue;
+                var module=part.c as SeaTruckSegment;if(!module)continue;
+                var front=module.frontConnection;
+                if(pair.Value=="-"){if(front.GetConnection())front.Disconnect();continue;}
+                if(!list.TryGetValue(pair.Value,out lead)||!lead.c)continue;
+                var motor=lead.c as SeaTruckMotor;
+                var previous=motor?motor.truckSegment:lead.c as SeaTruckSegment;
+                if(!previous || previous==module || previous.transform.IsChildOf(module.transform))continue;
+                var rear=previous.rearConnection;
+                if(front.GetConnection()==rear)continue;
+                if(front.GetConnection())front.Disconnect();
+                if(rear.GetConnection())rear.Disconnect();
+                front.SetConnectedTo(rear);
+            }
+        }
+        readonly List<SeaTruckSegment> passengerRooms=new List<SeaTruckSegment>();
+        float outsideSince=-1;
+        static void LeaveTrain(SeaTruckSegment head,Player player){
+            head.Exit(player.transform.position,false,false,null,player);
+            if(player.currentInterior is SeaTruckSegment)player.ExitCurrentInterior();
+            player.playerController.SetEnabled(true);
+        }
+        static bool Inside(SeaTruckSegment segment,Vector3 point){
+            return OrientedBounds.Contains(segment.interiorBounds,segment.transform.InverseTransformPoint(point));
+        }
+        void CheckWater(){
+            var player=Player.main;
+            var interior=player?player.currentInterior as SeaTruckSegment:null;
+            if(!interior || player.GetMode()!=Player.Mode.Normal || player.cinematicModeActive){outsideSince=-1;return;}
+            var head=SeaTruckSegment.GetHead(interior);
+            var chain=passengerRooms;head.GetTruckChain(chain);
+            Vector3 point=player.transform.position;
+            foreach(var room in chain)if(room && Inside(room,point)){outsideSince=-1;return;}
+            if(outsideSince<0){outsideSince=Time.realtimeSinceStartup;return;}
+            if(Time.realtimeSinceStartup-outsideSince<.35f)return;
+            if(braced!=null)ReleasePassenger();
+            LeaveTrain(head,player);
+            outsideSince=-1;
         }
         public void Update(string currentWorld){
             if(string.IsNullOrEmpty(currentWorld))return;world=currentWorld;
+            if(!host)ConnectModules();
+            if(braced!=null && (!passenger || !braced.c || !link.Visible || !(passenger.currentInterior is SeaTruckSegment) ||
+                passenger.GetMode()!=Player.Mode.Normal || passenger.cinematicModeActive || !RemotelyDriven(braced)))ReleasePassenger();
+            CheckWater();
             if(host){
                 foreach(var v in list.Values)if(v.helm.Driver!="" && (!link.Visible||v.helm.Driver!=link.PeerProfile||Now>=v.helm.Until)){v.helm.Clear();Freeze(v,false);}
                 if(Time.realtimeSinceStartup>=nextScan){nextScan=Time.realtimeSinceStartup+1;Scan();}
@@ -97,29 +203,78 @@ namespace BelowZeroDive
         IEnumerator Spawn(string id,TechType tech,Vector3 p,Quaternion q,string session){
             try{
                 var task=CraftData.GetPrefabForTechTypeAsync(tech,false);yield return task;
-                if(closed||world!=session||task.GetResult()==null)yield break;
+                if(closed||world!=session||!catalogIds.Contains(id)||task.GetResult()==null)yield break;
                 string uid=new Guid(CargoStore.Id(session+"craft"+id)).ToString("D");
                 UniqueIdentifier old;GameObject obj;
                 if(UniqueIdentifier.TryGetIdentifier(uid,out old)&&old)obj=old.gameObject;
                 else{obj=UnityEngine.Object.Instantiate(task.GetResult(),p,q);var ident=obj.GetComponent<UniqueIdentifier>();if(!ident){UnityEngine.Object.Destroy(obj);yield break;}ident.Id=uid;}
                 var c=Get(obj,tech);if(!c)yield break;
-                list[id]=new Craft{id=id,c=c,tech=tech,spawned=true};Freeze(list[id],true);
+                list[id]=new Craft{id=id,c=c,tech=tech,spawned=true};Freeze(list[id],true);BindBins(id,list[id]);
             }finally{spawning.Remove(id);}
         }
         public bool SharedCab(SeaTruckSegment segment){
             return link.Visible && segment && segment.isMainCab && list.Values.Any(v=>v.c==segment.motor);
         }
-        static void MoveCraft(Craft craft,Vector3 position,Quaternion rotation){
+        bool RemotelyDriven(Craft craft){return host?craft.helm.Until>Now:hostPilot==craft.id;}
+        Craft braced;
+        Vector3 standingPoint;
+        SeaTruckSegment standingRoom;
+        float lastTurn;
+        Player passenger;
+        void ReleasePassenger(){
+            braced=null;passenger=null;standingRoom=null;
+        }
+        public bool IsBraced(GroundMotor motor){return braced!=null && passenger && passenger.groundMotor==motor;}
+        static void PlacePassenger(Player player,Vector3 position,Quaternion rotation){
+            var body=player.rigidBody;
+            if(body && body.isKinematic && body.transform==player.transform){
+                body.position=position;body.rotation=rotation;
+            }
+            player.SetPosition(position,rotation);
+            var controller=player.GetComponent<CharacterController>();
+            if(controller && controller.enabled)controller.Move(Vector3.zero);
+            Physics.SyncTransforms();
+        }
+        public void FollowFloor(){
+            if(braced==null || !passenger || !standingRoom)return;
+            var target=standingRoom.transform.TransformPoint(standingPoint);
+            if(Vector3.Distance(passenger.transform.position,target)>1.5f){ReleasePassenger();return;}
+            PlacePassenger(passenger,target,passenger.transform.rotation);
+        }
+        void MoveCraft(Craft craft,Vector3 position,Quaternion rotation){
             var frame=craft.c.transform;
             var diver=Player.main;
             var segment=diver?diver.currentInterior as SeaTruckSegment:null;
-            bool passenger=segment && segment.motor==craft.c && !Occupied(craft.c);
+            bool passenger=segment && craft.c is SeaTruckMotor && SeaTruckSegment.GetHead(segment).motor==craft.c && !Occupied(craft.c);
             var offset=passenger?frame.InverseTransformPoint(diver.transform.position):Vector3.zero;
             var facing=passenger?Quaternion.Inverse(frame.rotation)*diver.transform.rotation:Quaternion.identity;
+            if(braced==craft && (!passenger || !standingRoom || Vector3.Distance(diver.transform.position,standingRoom.transform.TransformPoint(standingPoint))>1.5f))ReleasePassenger();
+            if(passenger){
+                float tilt=Vector3.Angle(rotation*Vector3.up,Vector3.up);
+                bool turning=Quaternion.Angle(frame.rotation,rotation)>.15f;
+                if(turning)lastTurn=Time.realtimeSinceStartup;
+                bool hold=tilt>20f || ((turning||Time.realtimeSinceStartup-lastTurn<.25f) && GameInput.GetMoveDirection().sqrMagnitude<.01f);
+                if(braced==craft && !hold)ReleasePassenger();
+                if(braced==null && RemotelyDriven(craft) && hold && diver.playerController.enabled && !diver.cinematicModeActive){
+                    var rooms=passengerRooms;SeaTruckSegment.GetHead(segment).GetTruckChain(rooms);
+                    foreach(var room in rooms){
+                        if(!Inside(room,diver.transform.position))continue;
+                        braced=craft;this.passenger=diver;standingRoom=room;standingPoint=room.transform.InverseTransformPoint(diver.transform.position);
+                        break;
+                    }
+                }
+                if(braced==craft)offset=frame.InverseTransformPoint(standingRoom.transform.TransformPoint(standingPoint));
+            }
+            var vehicleBody=craft.c.GetComponent<Rigidbody>();
+            if(vehicleBody && vehicleBody.isKinematic){
+                vehicleBody.position=position;vehicleBody.rotation=rotation;
+            }
             frame.SetPositionAndRotation(position,rotation);
             if(!passenger)return;
             if(!diver.transform.IsChildOf(frame))
-                diver.SetPosition(frame.TransformPoint(offset),rotation*facing);
+                PlacePassenger(diver,frame.TransformPoint(offset),rotation*facing);
+            if(braced==craft)FollowFloor();
+            Physics.SyncTransforms();
             var floor=diver.groundMotor.movingPlatform;
             if(floor.activePlatform && floor.activePlatform.IsChildOf(frame)){
                 floor.lastMatrix=floor.activePlatform.localToWorldMatrix;
@@ -131,11 +286,18 @@ namespace BelowZeroDive
         void ApplyCatalog(byte[] bytes){
             if(world==null)return;
             var text=System.Text.Encoding.ASCII.GetString(bytes);if(text.Length<1||text[0]!='-')return;
+            catalogIds.Clear();
             foreach(var row in text.Substring(1).Split(';')){
                 var f=row.Split(',');Vector3 p;Quaternion q;TechType tech;
-                if(f.Length!=3||!CargoStore.Identifier(f[0])||!Enum.TryParse(f[1],out tech)||(tech!=TechType.SeaTruck&&tech!=TechType.Hoverbike&&tech!=TechType.Exosuit)||!ReadPose(f[2],out p,out q))continue;
-                Craft v;if(list.TryGetValue(f[0],out v)&&v.c){if(v.c!=riding && v.id!=hostPilot)MoveCraft(v,p,q);}
+                if((f.Length!=3&&f.Length!=4&&f.Length!=5)||!CargoStore.Identifier(f[0])||!Enum.TryParse(f[1],out tech)||(tech!=TechType.SeaTruck&&tech!=TechType.Hoverbike&&tech!=TechType.Exosuit&&!IsModule(tech))||!ReadPose(f[2],out p,out q))continue;
+                if(tech==TechType.SeaTruck && f.Length==4)remotePower[f[0]]=f[3]=="1";
+                if(IsModule(tech)){if(f.Length!=5 || (f[3]!="-"&&!CargoStore.Identifier(f[3])))continue;couplings[f[0]]=f[3];binIds[f[0]]=f[4].Length==0?new string[0]:f[4].Split(':');}
+                catalogIds.Add(f[0]);removedModules.Remove(f[0]);
+                Craft v;if(list.TryGetValue(f[0],out v)&&v.c){BindBins(f[0],v);if(v.c!=riding && v.id!=hostPilot && (!IsModule(tech)||f[3]=="-"))MoveCraft(v,p,q);}
                 else if(spawning.Add(f[0]))runner.StartCoroutine(Spawn(f[0],tech,p,q,world));
+            }
+            foreach(var id in couplings.Keys.Where(key=>!catalogIds.Contains(key)).ToArray()){
+                couplings.Remove(id);removedModules.Add(id);
             }
         }
         public string Out(){
@@ -155,7 +317,7 @@ namespace BelowZeroDive
                     foreach(var craft in list.Values)if(craft.helm.Driver==link.PeerProfile){craft.helm.Clear();Freeze(craft,false);}
                     return;
                 }
-                if(!CargoStore.Identifier(f[2])||!list.TryGetValue(f[1],out v)||!v.c)return;
+                if(!CargoStore.Identifier(f[2])||!list.TryGetValue(f[1],out v)||!v.c||IsModule(v.tech))return;
                 var player=new Vector3(link.Remote.X,link.Remote.Y,link.Remote.Z);
                 bool renew=v.helm.Owns(link.PeerProfile,f[2],Now);
                 if((!renew&&(player-v.c.transform.position).sqrMagnitude>100)||Docked(v.c)||!v.helm.Claim(link.PeerProfile,f[2],Now,Occupied(v.c))){answer=f[2]+",no";return;}
@@ -182,13 +344,31 @@ namespace BelowZeroDive
                 }
             }
         }
-        public void Dispose(){closed=true;Reset(true);foreach(var v in list.Values){Freeze(v,false);if(v.spawned && v.c)UnityEngine.Object.Destroy(v.c.gameObject);}list.Clear();}
+        public void Dispose(){
+            closed=true;ReleasePassenger();Reset(true);
+            var player=Player.main;
+            var room=player?player.currentInterior as SeaTruckSegment:null;
+            if(!host && room){
+                var head=SeaTruckSegment.GetHead(room);
+                if(head && list.Values.Any(v=>v.spawned && v.c==head.motor))LeaveTrain(head,player);
+            }
+            foreach(var v in list.Values){Freeze(v,false);if(v.spawned && v.c)UnityEngine.Object.Destroy(v.c.gameObject);}list.Clear();}
+    }
+    [HarmonyPatch(typeof(SeaTruckMotor),"IsPowered")]
+    static class CabPower{
+        static bool Prefix(SeaTruckMotor __instance,ref bool __result){return Fleet.Active==null || Fleet.Active.PowerFor(__instance,ref __result);}
+    }
+    [HarmonyPatch(typeof(GroundMotor),"UpdateMove")]
+    static class PassengerGroundMovement{
+        static bool Prefix(GroundMotor __instance,ref Vector3 __result){
+            if(Fleet.Active==null || !Fleet.Active.IsBraced(__instance))return true;
+            __result=Vector3.zero;return false;
+        }
     }
     [HarmonyPatch(typeof(SeaTruckSegment),"EnterHatch")]
     static class SharedCabHatch{
         static bool Prefix(SeaTruckSegment __instance,Player __0){
-            if(Fleet.Active==null || !Fleet.Active.SharedCab(__instance) || !__instance.IsWalkable()
-                || (__instance.rearConnection && __instance.rearConnection.occupied))return true;
+            if(Fleet.Active==null || !Fleet.Active.SharedCab(__instance) || !__instance.IsWalkable())return true;
             __instance.Enter(__0);
             __0.SetPosition(__instance.enterPosition.position);
             // Standalone cab entry skips the pilot animation that normally restores locomotion.
