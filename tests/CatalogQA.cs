@@ -30,10 +30,11 @@ public partial class DiveQA
                     var request=CraftData.GetPrefabForTechTypeAsync(tech,false);yield return request;
                     var prefab=request.GetResult();
                     if(prefab && prefab.GetComponent<Pickupable>()){
-                        GameObject first=null,second=null;string state=null;IEnumerator op=null;
+                        GameObject first=null,second=null;string state=null;string[] pingIds=null;IEnumerator op=null;
                         first=Instantiate(prefab,staging.transform,false);second=Instantiate(prefab,staging.transform,false);
                         yield return null;
                         try{
+                            pingIds=second.GetComponentsInChildren<PingInstance>(true).Select(x=>x._id).ToArray();
                             state=(string)capture.Invoke(null,new object[]{first.GetComponent<Pickupable>()});
                             if(!BelowZeroDive.ItemData.Valid(state))throw new InvalidDataException("Unsupported item state "+(state??"(empty)"));
                             string id=BelowZeroDive.CargoStore.Id(tech.ToString());
@@ -45,7 +46,8 @@ public partial class DiveQA
                         if(detail==""){
                             try{
                                 var clone=(string)capture.Invoke(null,new object[]{second.GetComponent<Pickupable>()});
-                                if(state!=clone)detail="State differs after restore";
+                                if(!pingIds.SequenceEqual(second.GetComponentsInChildren<PingInstance>(true).Select(x=>x._id)))detail="Local ping identity changed";
+                                else if(state!=clone)detail="State differs after restore";
                                 else if(BelowZeroDive.ItemData.Type(state)!=tech.ToString())detail="Native type "+BelowZeroDive.ItemData.Type(state);
                             }catch(Exception e){detail=e.GetBaseException().Message;}
                         }

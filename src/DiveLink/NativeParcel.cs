@@ -47,11 +47,15 @@ namespace BelowZeroDive
             string basic=EquipmentState.Basic(p);if(basic!=null)return basic;
             try{
                 using(var output=new MemoryStream())using(var w=new BinaryWriter(output)){
-                    w.Write((byte)1);
+                    w.Write((byte)2);
                     var map=Schema(p);w.Write(map.Count);
                     foreach(var kv in map){
                         using(var temp=new MemoryStream()){
-                            Write.Invoke(Codec,new object[]{temp,kv.Value,kv.Value.GetType()});
+                            var ping=kv.Value as PingInstance;
+                            if(ping){
+                                // The runtime ping ID belongs to the local PingManager registration.
+                                var settings=new BinaryWriter(temp);settings.Write(ping.visible);settings.Write(ping.colorIndex);
+                            }else Write.Invoke(Codec,new object[]{temp,kv.Value,kv.Value.GetType()});
                             if(temp.Length<1 || temp.Length>65536)return null;
                             w.Write(kv.Key);w.Write((int)temp.Length);w.Write(temp.ToArray());
                         }
@@ -78,11 +82,20 @@ namespace BelowZeroDive
             string data=encoded.Replace('-','+').Replace('_','/');data+=new string('=',(4-data.Length%4)%4);
             var p=go.GetComponent<Pickupable>();var map=Schema(p);
             using(var input=new MemoryStream(Convert.FromBase64String(data)))using(var r=new BinaryReader(input)){
-                if(r.ReadByte()!=1)throw new InvalidDataException();
+                byte version=r.ReadByte();if(version!=1 && version!=2)throw new InvalidDataException();
                 int n=Count(r,1024);for(int i=0;i<n;i++){
                     string name=r.ReadString();int size=Count(r,65536);var bytes=r.ReadBytes(size);Component c;
                     if(bytes.Length!=size||!map.TryGetValue(name,out c))throw new InvalidDataException("Несовместимый префаб предмета.");
-                    using(var temp=new MemoryStream(bytes))Read.Invoke(Codec,new object[]{temp,c,c.GetType(),false});
+                    using(var temp=new MemoryStream(bytes)){
+                        var ping=c as PingInstance;
+                        if(ping && version==2){
+                            if(bytes.Length!=5)throw new InvalidDataException();
+                            var settings=new BinaryReader(temp);ping.SetVisible(settings.ReadBoolean());ping.SetColor(settings.ReadInt32());
+                        }else if(ping){
+                            string localId=ping._id;
+                            try{Read.Invoke(Codec,new object[]{temp,c,c.GetType(),false});}finally{ping._id=localId;}
+                        }else Read.Invoke(Codec,new object[]{temp,c,c.GetType(),false});
+                    }
                 }
                 if(r.ReadBoolean()){
                     string type=r.ReadString();float charge=r.ReadSingle();var energy=go.GetComponent<EnergyMixin>();
