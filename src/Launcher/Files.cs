@@ -1,0 +1,55 @@
+using System;
+using System.IO;
+using System.IO.Compression;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Reflection;
+
+internal static class Files
+{
+    internal static string Home { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"DiveLinkBZ"); } }
+    internal static void WriteAtomic(string path, byte[] bytes)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
+        string tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try
+        {
+            File.WriteAllBytes(tmp,bytes);
+            if(File.Exists(path)) File.Replace(tmp,path,null); else File.Move(tmp,path);
+        }
+        finally {if(File.Exists(tmp))File.Delete(tmp);}
+    }
+    internal static string Hash(byte[] b){using(var sha=SHA256.Create())return BitConverter.ToString(sha.ComputeHash(b)).Replace("-","");}
+    internal static void Deploy(string game)
+    {
+        if(!File.Exists(Path.Combine(game,"SubnauticaZero.exe")))throw new IOException("Выберите папку с SubnauticaZero.exe.");
+        var changes=new Dictionary<string,byte[]>();
+        var originals=new Dictionary<string,byte[]>();
+        using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("payload"))
+        using(var zip=new ZipArchive(stream))
+        foreach(var entry in zip.Entries)
+        {
+            if(entry.Name.Length==0)continue;
+            string root=Path.GetFullPath(game).TrimEnd('\\')+"\\";
+            string path=Path.GetFullPath(Path.Combine(root,entry.FullName));
+            if(!path.StartsWith(root,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException();
+            using(var data=new MemoryStream())
+            {
+                using(var src=entry.Open())src.CopyTo(data);
+                byte[] next=data.ToArray(),old=File.Exists(path)?File.ReadAllBytes(path):null;
+                if(old!=null)
+                {
+                    string digest=Hash(old);
+                    if(digest==Hash(next))continue;
+                    if(!(entry.Name=="DiveLink.dll" && (digest=="57E13EAFB60B64F7E3474A8B356801F5FD486EFC08E57A33812D491BAD8E3368" || digest=="F9B24A9D5B4C639B366F340DCD659FCBD3497E284B545A5BA9A995C2751CCCF1" || digest=="5F732058B14922C2804C9C14E90E95401BB92EB36F954FC640187458CC091079" || digest=="062812A6C4DFE9796FCB653011AAABD870CFF291039A1439DEC96953CD72C921")))
+                        throw new IOException("В папке уже есть другая версия файла "+entry.FullName+". Установка остановлена до записи.");
+                }
+                changes[path]=next;originals[path]=old;
+            }
+        }
+        var done=new Stack<string>();
+        try{foreach(var pair in changes){WriteAtomic(pair.Key,pair.Value);done.Push(pair.Key);}}
+        catch{while(done.Count>0){string path=done.Pop();if(originals[path]==null)File.Delete(path);else WriteAtomic(path,originals[path]);}throw;}
+    }
+}

@@ -1,0 +1,110 @@
+﻿using System;
+using System.Net;
+using System.Net.Sockets;
+using BepInEx;
+using UnityEngine;
+
+namespace BelowZeroDive
+{
+    [BepInPlugin("local.belowzero.divelink", "Dive Link", "0.5.0")]
+    public sealed class DivePlugin : BaseUnityPlugin
+    {
+        DiveLink link;
+        bool menu, hosting, wasInWorld;
+        float nextTick;
+        string address = "127.0.0.1", code = "", error = "";
+        string hostCode; bool automatic; string[] launch;
+        void Awake() { new HarmonyLib.Harmony("local.belowzero.divelink.harvest").PatchAll(typeof(DivePlugin).Assembly);
+            string file=System.IO.Path.Combine(BepInEx.Paths.ConfigPath,"DiveLinkLaunch.txt");
+            if(System.IO.File.Exists(file)){ launch=System.IO.File.ReadAllLines(file); System.IO.File.Delete(file); }
+            Logger.LogInfo("Dive Link ready. Press F6 in a loaded world."); }
+        void Update()
+        {
+            bool inWorld = Player.main != null;
+            if (!inWorld && wasInWorld) { StopLink(); menu = false; }
+            if (!inWorld) automatic=false;
+            wasInWorld = inWorld;
+            if (inWorld && !automatic && launch!=null && launch.Length==3 && SaveLoadManager.main!=null && !string.IsNullOrEmpty(SaveLoadManager.main.GetCurrentSlot()))
+            {
+                automatic=true; address=launch[1];code=launch[2];hostCode=launch[0]=="host"?code:null;
+                StartLink(launch[0]=="host");
+                if(link==null)menu=true;
+            }
+            if(inWorld && Harvest.Active!=null)Harvest.Active.Update();
+            if(inWorld && SharedStation.Active!=null){SharedStation.Active.Update();if(Construction.Active!=null)Construction.Active.Tick(SharedStation.Active.WorldId);if(Fleet.Active!=null)Fleet.Active.Update(SharedStation.Active.WorldId);}
+            if(link!=null && link.Denied!=null){error=link.Denied;StopLink();menu=true;}
+            if (inWorld && Input.GetKeyDown(KeyCode.F6)) menu = !menu;
+            if (!inWorld || link == null || Time.realtimeSinceStartup < nextTick) return;
+            nextTick = Time.realtimeSinceStartup + 0.1f;
+            Vector3 v = Player.main.transform.position;
+            try { link.Tick(new Position(v.x, v.y, v.z)); }
+            catch (SocketException e) { error = e.Message; menu = true; }
+        }
+
+        void StopLink() {if(Construction.Active!=null){Construction.Active.Dispose();Construction.Active=null;}if(Fleet.Active!=null){Fleet.Active.Dispose();Fleet.Active=null;} if(SharedStation.Active!=null){SharedStation.Active.Dispose();SharedStation.Active=null;} Harvest.Active=null; if (link != null) link.Dispose(); link = null; }
+        void OnDestroy() { StopLink(); }
+        void OnGUI()
+        {
+            if (Player.main == null) return;
+            if (link != null && link.Visible && Camera.main != null)
+            {
+                Position r = link.Remote;
+                Vector3 v = new Vector3(r.X, r.Y, r.Z);
+                Vector3 p = Camera.main.WorldToScreenPoint(v);
+                if (p.z > 0)
+                    GUI.Box(new Rect(p.x - 70, Screen.height - p.y - 12, 140, 25),
+                        "Напарник  " + Vector3.Distance(Player.main.transform.position, v).ToString("0") + " м");
+            }
+            if(SharedStation.Active!=null)SharedStation.Active.Draw();
+            bool paused=IngameMenu.main!=null && IngameMenu.main.selected;
+            if(!menu && !paused)return;
+            GUILayout.BeginArea(new Rect(15, 60, 380, 295), GUI.skin.box);
+            GUILayout.Label("Dive Link 0.5");
+            if (link == null)
+            {
+                if (GUILayout.Button("Создать сессию")) StartLink(true);
+                GUILayout.Label("IPv4 хоста"); address = GUILayout.TextField(address, 48);
+                GUILayout.Label("Код от хоста"); code = GUILayout.TextField(code, 16);
+                if (GUILayout.Button("Подключиться")) StartLink(false);
+            }
+            else
+            {
+                if(Harvest.Active!=null)GUILayout.Label(Harvest.Active.Status);
+                GUILayout.Label(link.Visible ? "Напарник на связи" : "Ожидание напарника...");
+                if (hosting)
+                {
+                    SharedStation.Active.Moderation();
+                    GUILayout.Label("Код: " + link.Code);
+                    if (GUILayout.Button("Скопировать код")) GUIUtility.systemCopyBuffer = link.Code;
+                    GUILayout.Label("IPv4: " + localAddresses);
+                }
+                if (GUILayout.Button("Отключиться")) StopLink();
+            }
+            if (error.Length > 0) GUILayout.Label(error);
+            GUILayout.EndArea();
+        }
+
+        string localAddresses = "";
+        void StartLink(bool host)
+        {
+            try
+            {
+                if (host)
+                {
+                    var addresses = Array.FindAll(Dns.GetHostAddresses(Dns.GetHostName()), a => a.AddressFamily == AddressFamily.InterNetwork);
+                    localAddresses = string.Join(", ", Array.ConvertAll(addresses, a => a.ToString()));
+                }
+                link = host ? DiveLink.Host(hostCode) : DiveLink.Join(address, code);
+                Harvest.Active=new Harvest(link,host,SaveLoadManager.main.GetCurrentSlot());
+                var station=new SharedStation(link,host,SaveLoadManager.main.GetCurrentSlot(),this);
+                SharedStation.Active=station;var fleet=new Fleet(host,link,this);Fleet.Active=fleet;var builds=new Construction(host,this,link,SaveLoadManager.main.GetCurrentSlot());Construction.Active=builds;
+                var harvestOut=link.Outgoing;var harvestIn=link.Incoming;
+                link.Outgoing=()=>harvestOut()+"#"+station.Outgoing()+"#"+station.FriendOut()+"#"+fleet.Out()+"#"+builds.Out();
+                link.Incoming=data=>{var f=data.Split('#');if(f.Length==5){harvestIn(f[0]);station.Incoming(f[1]);station.FriendIn(f[2]);fleet.In(f[3]);builds.In(f[4]);}};
+                hosting = host;
+                error = "";
+            }
+            catch (Exception e) { StopLink(); error = e.Message; }
+        }
+    }
+}

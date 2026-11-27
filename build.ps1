@@ -1,0 +1,51 @@
+﻿param([string]$GameDirectory,[switch]$CompileTests)
+$ErrorActionPreference='Stop'
+Set-Location -LiteralPath $PSScriptRoot
+if(!$GameDirectory){
+    $steam=(Get-ItemProperty 'HKCU:\Software\Valve\Steam').SteamPath
+    $libraries=@($steam)+@([regex]::Matches([IO.File]::ReadAllText((Join-Path $steam 'steamapps/libraryfolders.vdf')),'"path"\s+"([^"]+)"')|ForEach-Object {$_.Groups[1].Value.Replace('\\','\')})
+    $GameDirectory=$libraries|ForEach-Object {Join-Path $_ 'steamapps/common/SubnauticaZero'}|Where-Object {Test-Path (Join-Path $_ 'SubnauticaZero.exe')}|Select-Object -First 1
+}
+if(!$GameDirectory){throw 'Укажите -GameDirectory с папкой Steam-версии Below Zero.'}
+$managed=Join-Path $GameDirectory 'SubnauticaZero_Data/Managed'
+$compiler=Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+$version='5.4.23.6'
+$hash='6C57A714A892EFB4E9E1FEF63D608A3391F30EC984031C465404E4EE381A0755'
+$cache=Join-Path $PSScriptRoot '.cache'
+$zip=Join-Path $cache "BepInEx-$version.zip"
+New-Item -ItemType Directory -Force $cache,build,artifacts | Out-Null
+if(!(Test-Path $zip)){ Invoke-WebRequest -UseBasicParsing "https://github.com/BepInEx/BepInEx/releases/download/v$version/BepInEx_win_x64_$version.zip" -OutFile $zip }
+if((Get-FileHash $zip).Hash -ne $hash){throw 'Контрольная сумма BepInEx не совпала.'}
+$buildRoot=(Resolve-Path build).Path
+$payload=Join-Path $buildRoot 'payload'
+Expand-Archive -LiteralPath $zip -DestinationPath $payload -Force
+Copy-Item third_party/BepInEx-LICENSE.txt $payload -Force
+New-Item -ItemType Directory -Force "$payload/BepInEx/plugins"|Out-Null
+$core="$payload/BepInEx/core"
+$gameRefs=@('mscorlib','System','System.Core','netstandard','Assembly-CSharp','Assembly-CSharp-firstpass','UnityEngine','UnityEngine.CoreModule','UnityEngine.InputLegacyModule','UnityEngine.IMGUIModule','UnityEngine.JSONSerializeModule','UnityEngine.PhysicsModule','UnityEngine.AssetBundleModule','UnityEngine.AnimationModule','UnityEngine.UI','UnityEngine.UIModule','Unity.Timeline')|ForEach-Object {"/r:$managed/$_.dll"}
+$gameRefs+=@("/r:$core/BepInEx.dll","/r:$core/0Harmony.dll")
+function Compile([string[]]$Options){
+    & $compiler /nologo /codepage:65001 @Options
+    if($LASTEXITCODE -ne 0){throw 'Ошибка компиляции.'}
+}
+$plugin="$payload/BepInEx/plugins/DiveLink.dll"
+$sources=@(Get-ChildItem src/DiveLink/*.cs|ForEach-Object FullName)
+Compile (@('/noconfig','/nostdlib','/target:library',"/out:$plugin")+$gameRefs+$sources)
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$archive=Join-Path $buildRoot 'payload.zip'
+if(Test-Path $archive){Remove-Item -LiteralPath $archive}
+[IO.Compression.ZipFile]::CreateFromDirectory($payload,$archive)
+$forms=@('/target:winexe','/r:System.IO.Compression.dll','/r:System.Windows.Forms.dll','/r:System.Drawing.dll')
+$launcher=Join-Path $buildRoot 'Launcher.exe'
+$shared=(Resolve-Path src/Launcher/Files.cs).Path
+Compile ($forms+@("/resource:$archive,payload","/out:$launcher",$shared,(Resolve-Path src/Launcher/Launcher.cs).Path))
+$setup=Join-Path (Resolve-Path artifacts) 'DiveLink-Setup-0.5.exe'
+Compile ($forms+@("/resource:$launcher,launcher","/out:$setup",$shared,(Resolve-Path src/Launcher/Setup.cs).Path))
+if($CompileTests){
+    Compile (@('/noconfig','/nostdlib','/target:library',"/out:$buildRoot/GameQA.dll","/r:$plugin")+$gameRefs+@((Resolve-Path tests/GameQA.cs).Path))
+    Compile (@('/noconfig','/nostdlib','/target:library',"/out:$buildRoot/PairQA.dll","/r:$plugin")+$gameRefs+@((Resolve-Path tests/PairQA.cs).Path))
+    Compile @("/out:$buildRoot/NetCheck.exe",(Resolve-Path src/DiveLink/DiveLink.cs).Path,(Resolve-Path tests/NetCheck.cs).Path)
+    $ledger=@('CargoStore','ItemData','SnapshotStream','GuestEscrow')|ForEach-Object {(Resolve-Path "src/DiveLink/$_.cs").Path}
+    Compile (@("/out:$buildRoot/Tests.exe",(Resolve-Path tests/Tests.cs).Path)+$ledger)
+}
+Write-Host $setup

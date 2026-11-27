@@ -1,0 +1,97 @@
+﻿using System;
+using System.IO;
+using System.Text;
+using System.Collections.Generic;
+using System.Security.Cryptography;
+
+namespace BelowZeroDive
+{
+    public sealed class CargoItem
+    {
+        public string Id, Kind, Owner;
+        public int Version;
+    }
+
+    // Each rename publishes one complete decision. A process crash may leave a temporary
+    // file, which is never replayed. A damaged committed record stops the session.
+    public sealed class CargoStore : IDisposable
+    {
+        readonly string directory;
+        readonly FileStream lease;
+        readonly Dictionary<string,CargoItem> items = new Dictionary<string,CargoItem>();
+        int sequence;
+        public readonly string World;
+        public IEnumerable<CargoItem> Items { get { return items.Values; } }
+        public CargoItem Find(string id){CargoItem item;return items.TryGetValue(id,out item)?item:null;}
+
+        public static string Id(string source)
+        {
+            using(var hash=SHA256.Create()) return BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(source))).Replace("-","").Substring(0,32);
+        }
+        public static bool Identifier(string id){Guid g;return id!=null && Guid.TryParseExact(id,"N",out g);}
+        public static bool Mineral(string kind){return ItemData.Valid(kind);}
+        public static bool Plain(string kind){return Array.IndexOf(new[]{"Quartz","Titanium","Copper","Salt","Magnetite","Lithium","Diamond","Gold","Silver","Lead","Nickel","Kyanite","Sulphur","AluminumOxide","UraniniteCrystal","Glass","EnameledGlass","PlasteelIngot","TitaniumIngot","CopperWire","WiringKit","AdvancedWiringKit","ComputerChip","Silicone","Lubricant","Aerogel","FiberMesh","AramidFibers","HydrochloricAcid","Polyaniline","SyntheticFibers","Benzene","Magnesium","StalkerTooth","PrecursorIonCrystal","Knife","Fins","UltraGlideFins","Compass","ReinforcedDiveSuit","ReinforcedGloves","FireExtinguisherEmpty","FirstAidKit","Rebreather","SnowStalkerFur","CoralChunk","TableCoralSample","WaterPurificationTablet"},kind)>=0;}
+        public CargoStore(string directory)
+        {
+            this.directory=directory;
+            Directory.CreateDirectory(directory);
+            lease=new FileStream(Path.Combine(directory,"active.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
+            try{
+                string identity=Path.Combine(directory,"world.id");
+                if(!File.Exists(identity)) Publish(identity,Guid.NewGuid().ToString("N"));
+                World=File.ReadAllText(identity);
+                if(!Identifier(World))throw new InvalidDataException("Повреждён идентификатор мира.");
+                string[] logs=Directory.GetFiles(directory,"*.txn");Array.Sort(logs,StringComparer.Ordinal);
+                foreach(string file in logs){
+                    if(Path.GetFileName(file)!=Filename(sequence+1))throw new InvalidDataException("Пропущена операция склада.");
+                    string[] rec=File.ReadAllText(file).Split('|');
+                    if(rec.Length!=6 || Id(string.Join("|",rec,0,5))!=rec[5])throw new InvalidDataException("Повреждён журнал склада.");
+                    int version;
+                    if(!int.TryParse(rec[4],out version) || !CanApply(rec[0],rec[1],rec[2],rec[3],version))
+                        throw new InvalidDataException("Нарушен порядок операций склада.");
+                    Apply(rec[0],rec[1],rec[3],version);
+                }
+            }catch{lease.Dispose();throw;}
+        }
+        public bool Shared(string box){return Identifier(box) && File.Exists(Path.Combine(directory,box+".box"));}
+        public void Share(string box,string pose){if(!Identifier(box))throw new InvalidDataException();if(!Shared(box))Publish(Path.Combine(directory,box+".box"),Id(pose)+"|"+pose);}
+        public Dictionary<string,string> ReadBoxes(){
+            var result=new Dictionary<string,string>();
+            foreach(string path in Directory.GetFiles(directory,"*.box")){
+                string id=Path.GetFileNameWithoutExtension(path),record=File.ReadAllText(path);
+                int split=record.IndexOf('|');
+                if(!Identifier(id)||split<0||Id(record.Substring(split+1))!=record.Substring(0,split))throw new InvalidDataException("Повреждена запись о шкафе.");
+                result.Add(id,record.Substring(split+1));
+            }
+            return result;
+        }
+        static string Filename(int n){return n.ToString("D10",System.Globalization.CultureInfo.InvariantCulture)+".txn";}
+        internal static void Publish(string path,string data)
+        {
+            string tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+            byte[] bytes=Encoding.ASCII.GetBytes(data);
+            try{
+                using(var f=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){f.Write(bytes,0,bytes.Length);f.Flush(true);}
+                File.Move(tmp,path);
+            }finally{if(File.Exists(tmp))File.Delete(tmp);}
+        }
+        static bool Owner(string owner){return owner.Length==33 && (owner[0]=='B'||owner[0]=='P'||owner[0]=='N') && Identifier(owner.Substring(1));}
+        bool CanApply(string id,string kind,string from,string to,int v){
+            if(!Identifier(id)||!Mineral(kind)||!Owner(to)||from==to||v<0||v==int.MaxValue)return false;
+            CargoItem item=Find(id);
+            if(item==null)return from=="-" && v==0;
+            return from[0]!='N' && item.Owner==from && item.Kind==kind && item.Version==v;
+        }
+        void Apply(string id,string kind,string to,int version){
+            items[id]=new CargoItem{Id=id,Kind=kind,Owner=to,Version=version+1};sequence++;
+        }
+        public bool Move(string id,string kind,string from,string to,int expectedVersion)
+        {
+            if(!CanApply(id,kind,from,to,expectedVersion))return false;
+            string record=string.Join("|",new[]{id,kind,from,to,expectedVersion.ToString(System.Globalization.CultureInfo.InvariantCulture)});
+            Publish(Path.Combine(directory,Filename(sequence+1)),record+"|"+Id(record));
+            Apply(id,kind,to,expectedVersion);return true;
+        }
+        public void Dispose(){lease.Dispose();}
+    }
+}
