@@ -33,9 +33,8 @@ namespace BelowZeroDive
         string hostPilot="";
         string remoteAck=",0",asked="",nonce="",answer=".",world;
         byte[] catalogBytes={45};
-        Component waiting,riding;Action enter;float nextScan,deadline,lastGrant;bool approved,closed,entered;
+        Component waiting,riding;Action enter;float nextScan,nextCouplingCheck,deadline,lastGrant;bool approved,closed,entered;
         float thrustSeconds;
-        static SeaTruckMotor billingMotor;
         double Now {get{return clock.Elapsed.TotalSeconds;}}
         public Fleet(bool isHost,DiveLink l,MonoBehaviour r,string saveSlot){host=isHost;link=l;runner=r;slot=saveSlot;}
         static string F(float f){return f.ToString("R",CultureInfo.InvariantCulture);}
@@ -174,7 +173,7 @@ namespace BelowZeroDive
         public void Update(string currentWorld){
             if(string.IsNullOrEmpty(currentWorld))return;world=currentWorld;
             if(host && !LargeWorldStreamer.main)return;
-            if(!host)ConnectModules();
+            if(!host && Time.realtimeSinceStartup>=nextCouplingCheck){ConnectModules();nextCouplingCheck=Time.realtimeSinceStartup+.1f;}
             if(braced!=null && (!passenger || !braced.c || !link.Visible || !(passenger.currentInterior is SeaTruckSegment) ||
                 passenger.GetMode()!=Player.Mode.Normal || passenger.cinematicModeActive || !RemotelyDriven(braced)))ReleasePassenger();
             RecoverAndRecord();
@@ -213,15 +212,13 @@ namespace BelowZeroDive
             }
             foreach(var v in list.Values)if(v.c==old&&!host)Freeze(v,true);
         }
-        internal static void BeginMotor(SeaTruckMotor motor){
-            billingMotor=Active!=null && !Active.host && Active.riding==motor?motor:null;
-        }
-        internal static void EndMotor(){billingMotor=null;}
-        internal static bool ChargePilot(IPowerInterface relay,float amount,ref float consumed,ref bool result){
-            var m=billingMotor;
-            if(!m || !object.ReferenceEquals(relay,m.relay) || m.powerEfficiencyFactor<=0)return true;
-            Active.thrustSeconds+=amount/(.12f*m.powerEfficiencyFactor);
-            consumed=amount;result=true;return false;
+        internal void MeterThrottle(SeaTruckMotor motor,GameObject pilotInput){
+            if(host || riding!=motor || !motor.IsPiloted() || motor.IsBusyAnimating() ||
+                motor.transform.position.y>=Ocean.GetOceanLevel() || !motor.useRigidbody || !AvatarInputHandler.main)return;
+            bool powered=false;
+            if(!remotePower.TryGetValue(asked,out powered) || !powered)return;
+            if(!AvatarInputHandler.main.IsEnabled() && (!pilotInput || !pilotInput.activeInHierarchy))return;
+            if(GameInput.GetMoveDirection()!=Vector3.zero)thrustSeconds+=Time.fixedDeltaTime;
         }
         public bool Board(Component c,Action run){
             if(approved)return true;
@@ -401,14 +398,7 @@ namespace BelowZeroDive
     }
     [HarmonyPatch(typeof(SeaTruckMotor),"FixedUpdate")]
     static class PilotEnergyTick{
-        static void Prefix(SeaTruckMotor __instance){Fleet.BeginMotor(__instance);}
-        static void Postfix(){Fleet.EndMotor();}
-    }
-    [HarmonyPatch(typeof(PowerSystem),"ConsumeEnergy")]
-    static class PilotEnergy{
-        static bool Prefix(IPowerInterface __0,float __1,ref float __2,ref bool __result){
-            return Fleet.ChargePilot(__0,__1,ref __2,ref __result);
-        }
+        static void Prefix(SeaTruckMotor __instance,GameObject ___inputStackDummy){if(Fleet.Active!=null)Fleet.Active.MeterThrottle(__instance,___inputStackDummy);}
     }
     [HarmonyPatch(typeof(SeaTruckMotor),"IsPowered")]
     static class CabPower{

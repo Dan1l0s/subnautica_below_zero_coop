@@ -134,6 +134,7 @@ namespace BelowZeroDive
             Remove(id);versions[id]=revision;jobs[id]=runner.StartCoroutine(operation);
         }
         public void Update(StationView v){
+            if(v.boxes.Length==0 && v.bases.Length==0 && versions.Count==0)return;
             var keep=new HashSet<string>();
             var existing=new HashSet<string>();
             foreach(var storage in UnityEngine.Object.FindObjectsOfType<StorageContainer>()){

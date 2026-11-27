@@ -37,21 +37,26 @@ public partial class PairQA
             if(debit<.05f || debit>2)throw new Exception("Unexpected pilot energy debit "+debit);
             Logger.LogInfo("Guest throttle used host power "+debit);
         }else{
-            while(!Has("power-ready") || !(bool)AccessTools.Method(typeof(SeaTruckMotor),"IsPowered").Invoke(cab,null))yield return null;
+            while(Train(cab).Count!=3 || !Has("power-ready") || !(bool)AccessTools.Method(typeof(SeaTruckMotor),"IsPowered").Invoke(cab,null))yield return null;
             cab.truckSegment.Enter(Player.main);Player.main.SetPosition(cab.truckSegment.enterPosition.position);
             yield return new WaitForSecondsRealtime(.5f);Wheel(cab);
             while(!cab.IsPiloted() || cab.IsBusyAnimating())yield return null;
-            var drive=new Harmony("local.divelink.qa.throttle");
-            var input=AccessTools.Method(typeof(GameInput),"GetMoveDirection");
-            drive.Patch(input,postfix:new HarmonyMethod(typeof(PairQA),"Thrust"));
-            steering=true;
+            steering=true;qaThrottle=true;
             try{yield return new WaitForSecondsRealtime(3);}
-            finally{steering=false;drive.Unpatch(input,HarmonyPatchType.Postfix,drive.Id);}
+            finally{steering=false;qaThrottle=false;MoveDirection.SetValue(null,Vector3.zero);}
+            var fleet=Fleet.Active;string asked=(string)AccessTools.Field(typeof(Fleet),"asked").GetValue(fleet);
+            var remote=(System.Collections.Generic.Dictionary<string,bool>)AccessTools.Field(typeof(Fleet),"remotePower").GetValue(fleet);
+            var owner=AccessTools.Field(typeof(Fleet),"riding").GetValue(fleet);
+            float metered=(float)AccessTools.Field(typeof(Fleet),"thrustSeconds").GetValue(Fleet.Active);
+            if(metered<.4f)throw new Exception("No throttle: seconds="+metered+" pilot="+cab.IsPiloted()+" position="+cab.transform.position+" efficiency="+cab.powerEfficiencyFactor+" asked="+asked+" owner="+owner+" remote="+string.Join(",",remote.Select(k=>k.Key+"="+k.Value).ToArray())+" ticks="+qaMotorTicks+" busy="+cab.IsBusyAnimating()+" level="+Ocean.GetOceanLevel()+" timescale="+Time.timeScale);
             Signal("guest-powered-trip");
         }
         Signal(role+"-pass");
     }
-    static void Thrust(ref Vector3 __result){__result=Vector3.forward;}
+    static readonly System.Reflection.FieldInfo MoveDirection=AccessTools.Field(typeof(GameInput),"moveDirection");
+    static bool qaThrottle;
+    static int qaMotorTicks;
+    static void Thrust(SeaTruckMotor __instance){if(qaThrottle && __instance.IsPiloted()){qaMotorTicks++;MoveDirection.SetValue(null,Vector3.forward);}}
     IEnumerator Recovery(string phase){
         SeaTruckMotor cab=null;
         if(role=="host" && phase=="new"){

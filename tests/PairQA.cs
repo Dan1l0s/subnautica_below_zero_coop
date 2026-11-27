@@ -42,6 +42,10 @@ public partial class PairQA:BaseUnityPlugin
             noise=new LinkNoise();
             h.Patch(AccessTools.Method(typeof(DiveLink),"Join"),postfix:new HarmonyMethod(typeof(LinkNoise),"Route"));
         }
+        if(Environment.GetEnvironmentVariable("DIVELINK_QA_EXPEDITION")=="1"){
+            var thrust=new HarmonyMethod(typeof(PairQA),"Thrust");thrust.priority=Priority.First;
+            h.Patch(AccessTools.Method(typeof(SeaTruckMotor),"FixedUpdate"),prefix:thrust);
+        }
         // Batch-mode clients have no OS cursor lock. Feed focus only during the scripted helm input.
         if(windowWidth==0)h.Patch(AccessTools.Method(typeof(AvatarInputHandler),"IsEnabled"),postfix:new HarmonyMethod(typeof(PairQA),"FocusedHelm"));
         h.Patch(AccessTools.Method(typeof(GameInput),"GetLookDelta"),postfix:new HarmonyMethod(typeof(PairQA),"Steer"));
@@ -100,7 +104,10 @@ public partial class PairQA:BaseUnityPlugin
             do{yield return null;}while(WaitScreen.IsWaiting || Time.timeScale==0);
             yield return new WaitForSecondsRealtime(2);
         }finally{intro.Unpatch(key,HarmonyPatchType.Postfix,intro.Id);}
-        if(string.IsNullOrEmpty(phase)||phase=="new")Player.main.SetPosition(site);
+        if(string.IsNullOrEmpty(phase)||phase=="new"){
+            Player.main.SetPosition(site);
+            AccessTools.Method(typeof(Player),"OnPlayerPositionCheat").Invoke(Player.main,null);
+        }
         Signal(role+"-world");
         while(Fleet.Active==null||Construction.Active==null||Construction.Active.World==null)yield return null;
         Signal(role+"-ready");

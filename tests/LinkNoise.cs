@@ -32,7 +32,9 @@ public sealed class LinkNoise : IDisposable
         while(!stopping){
             long now=time.ElapsedMilliseconds;
             while(socket.Available>0){
-                IPEndPoint source=null;byte[] bytes=socket.Receive(ref source);
+                IPEndPoint source=null;byte[] bytes;
+                try{bytes=socket.Receive(ref source);}
+                catch(SocketException e){if(e.SocketErrorCode==SocketError.ConnectionReset || e.SocketErrorCode==SocketError.WouldBlock)break;throw;}
                 IPEndPoint target;
                 if(source.Equals(host))target=guest;else{guest=source;target=host;}
                 if(target==null)continue;
