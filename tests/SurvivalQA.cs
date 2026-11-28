@@ -112,6 +112,46 @@ public partial class PairQA {
             Signal("guest-verified-quartz");
         }
         while(!Has("guest-verified-quartz"))yield return null;
+        var areaFile=Path.Combine(signals,"sampled-seafloor");
+        if(role=="host"){
+            BreakableResource rock=null;
+            var naturalObjects=AccessTools.Method(typeof(Harvest),"Natural");
+            var keyOf=AccessTools.Method(typeof(Harvest),"RockKey");
+            foreach(var dive in new[]{new Vector3(60,-31,-67),new Vector3(83,-39,-51),new Vector3(36,-33,-39),new Vector3(71,-30,-88)}){
+                Player.main.SetPosition(dive+Vector3.up*2);
+                AccessTools.Method(typeof(Player),"OnPlayerPositionCheat").Invoke(Player.main,null);
+                yield return new WaitForSecondsRealtime(4);
+                var deposits=((System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<string,GameObject>>)
+                    naturalObjects.Invoke(Harvest.Active,null)).Where(p=>p.Value && p.Value.activeInHierarchy).ToArray();
+                rock=FindObjectsOfType<BreakableResource>().Where(r=>r && Vector3.Distance(r.transform.position,dive)<100 && keyOf.Invoke(null,new object[]{r})!=null)
+                    .OrderByDescending(r=>deposits.Count(p=>Vector3.Distance(p.Value.transform.position,r.transform.position)<26)).FirstOrDefault();
+                if(rock)break;
+            }
+            if(!rock)throw new Exception("Survey did not encounter a supported natural outcrop in four streamed cells");
+            File.WriteAllText(areaFile,JsonUtility.ToJson(new BoxView{pos=rock.transform.position}));
+        }
+        while(!File.Exists(areaFile))yield return null;
+        var seafloor=JsonUtility.FromJson<BoxView>(File.ReadAllText(areaFile)).pos;
+        Player.main.SetPosition(seafloor+Vector3.up*2+(role=="guest"?Vector3.right:Vector3.zero));
+        AccessTools.Method(typeof(Player),"OnPlayerPositionCheat").Invoke(Player.main,null);
+        yield return new WaitForSecondsRealtime(5);
+        var natural=AccessTools.Method(typeof(Harvest),"Natural");
+        Func<string[]> population=()=>((System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<string,GameObject>>)
+            natural.Invoke(Harvest.Active,null)).Where(pair=>pair.Value && pair.Value.activeInHierarchy &&
+                Vector3.Distance(pair.Value.transform.position,seafloor)<30).Select(pair=>pair.Key).Distinct().OrderBy(key=>key,StringComparer.Ordinal).ToArray();
+        var listPath=Path.Combine(signals,"host-native-resources");
+        if(role=="host")File.WriteAllLines(listPath,population());
+        while(!File.Exists(listPath))yield return null;
+        var expected=File.ReadAllLines(listPath);
+        if(expected.Length<2 || !expected.Any(k=>k.Contains("Chunk:")))throw new Exception("No streamed outcrops in natural loot comparison");
+        if(role=="guest"){
+            float deadline=Time.realtimeSinceStartup+20;
+            while(!population().SequenceEqual(expected) && Time.realtimeSinceStartup<deadline)yield return new WaitForSecondsRealtime(.3f);
+            var actual=population();File.WriteAllLines(Path.Combine(signals,"guest-native-resources"),actual);
+            if(!actual.SequenceEqual(expected))throw new Exception("Mineral/outcrop population mismatch, missing="+string.Join(",",expected.Except(actual).Take(4).ToArray())+" extra="+string.Join(",",actual.Except(expected).Take(4).ToArray()));
+            Signal("guest-compared-native-population");
+        }
+        while(!Has("guest-compared-native-population"))yield return null;
     }
     IEnumerator GroundItems(){
         yield return EquipDiveTank();

@@ -145,16 +145,7 @@ namespace BelowZeroDive
     public sealed class LooseCargo:HandTarget,IHandTarget
     {
         internal Rigidbody Body;
-        Vector3 target;
-        float lastPose=-10;
-        internal void Follow(Vector3 position){
-            target=position;lastPose=Time.realtimeSinceStartup;Body.isKinematic=true;
-        }
-        void FixedUpdate(){
-            if(!Body || !Body.isKinematic)return;
-            if(Time.realtimeSinceStartup-lastPose>2){Body.isKinematic=false;return;}
-            Body.MovePosition(Vector3.Lerp(Body.position,target,1-Mathf.Exp(-20*Time.fixedDeltaTime)));
-        }
+        internal void Follow(Vector3 position){SharedDropMotion.Follow(Body,position);}
         internal ItemView state;
         internal TechType kind;
         readonly List<Mesh> baked=new List<Mesh>();
@@ -190,6 +181,25 @@ namespace BelowZeroDive
             if(Input.GetKeyDown(KeyCode.E))OnHandClick(hand);
         }
         public void OnHandClick(GUIHand hand){if(SharedStation.Active!=null)SharedStation.Active.PickLoose(this);}
+    }
+    public sealed class SharedDropMotion:MonoBehaviour {
+        Rigidbody body;
+        Vector3 target;
+        float last;
+        internal static void Follow(Rigidbody body,Vector3 point){
+            if(!body)return;
+            var motion=body.GetComponent<SharedDropMotion>();
+            if(!motion){motion=body.gameObject.AddComponent<SharedDropMotion>();motion.body=body;}
+            motion.target=point;motion.last=Time.realtimeSinceStartup;
+            body.isKinematic=true;
+        }
+        void FixedUpdate(){
+            if(Time.realtimeSinceStartup-last>2){
+                if(body)body.isKinematic=false;
+                Destroy(this);return;
+            }
+            if(body)body.MovePosition(Vector3.Lerp(body.position,target,1-Mathf.Exp(-24*Time.fixedDeltaTime)));
+        }
     }
     [HarmonyPatch(typeof(Inventory),"InternalDropItem")]
     static class SharedInventoryDrop

@@ -67,7 +67,29 @@ namespace BelowZeroDive
             if(rock.breakFX)Utils.PlayOneShotPS(rock.breakFX,rock.transform.position,rock.transform.rotation,null);
             obj.SetActive(false);
         }
+        readonly Dictionary<string,Rigidbody> activeStones=new Dictionary<string,Rigidbody>();
+        readonly Dictionary<string,Vector3> struckFrom=new Dictionary<string,Vector3>();
+        int motionCursor;
+        string StoneMotion(){
+            if(!link.Visible || activeStones.Count==0)return ".";
+            var records=new List<string>();var peer=new Vector3(link.Remote.X,link.Remote.Y,link.Remote.Z);
+            var nearby=activeStones.Where(pair=>pair.Value && pair.Value.gameObject.activeInHierarchy && (pair.Value.position-peer).sqrMagnitude<10000).ToArray();
+            for(int i=0;i<Math.Min(8,nearby.Length);i++){
+                var pair=nearby[(motionCursor+i)%nearby.Length];
+                records.Add(pair.Key+","+Coordinates(pair.Value.position));
+            }
+            if(nearby.Length>0)motionCursor=(motionCursor+records.Count)%nearby.Length;
+            return string.Join("|",records.ToArray());
+        }
+        void ReadStoneMotion(string frame){
+            foreach(var record in frame.Split('|')){
+                var f=record.Split(',');Vector3 pos;Rigidbody body;
+                if(f.Length==2 && activeStones.TryGetValue(f[0],out body) && body && body.gameObject.activeInHierarchy &&
+                    ParseCoordinates(f[1].Split(':'),0,out pos))SharedDropMotion.Follow(body,pos);
+            }
+        }
         void ScanRocks(){
+            activeStones.Clear();
             rocks.Clear();
             foreach(var rock in UnityEngine.Object.FindObjectsOfType<BreakableResource>()){
                 string key=RockKey(rock);if(key==null)continue;
@@ -78,7 +100,10 @@ namespace BelowZeroDive
                 Vector3 pos;RockPoint(pair.Key,out pos);
                 if(!Player.main || (pos-Player.main.transform.position).sqrMagnitude>6400 || !LargeWorldStreamer.main || !LargeWorldStreamer.main.IsReady())continue;
                 string uid=StoneId(pair.Key);UniqueIdentifier old;
-                if(UniqueIdentifier.TryGetIdentifier(uid,out old) && old || !spawningStone.Add(uid))continue;
+                if(UniqueIdentifier.TryGetIdentifier(uid,out old) && old){
+                    activeStones[uid]=old.GetComponent<Rigidbody>();continue;
+                }
+                if(!spawningStone.Add(uid))continue;
                 runner.StartCoroutine(SpawnStone(uid,pair.Value,pos,key));
             }
         }
@@ -88,17 +113,23 @@ namespace BelowZeroDive
                 var asset=CraftData.GetPrefabForTechTypeAsync(kind,false);yield return asset;
                 UniqueIdentifier old;
                 if(Active!=this || removed.Contains(key) || !asset.GetResult() || UniqueIdentifier.TryGetIdentifier(uid,out old)&&old)yield break;
-                var direction=(Player.main.transform.position-position).normalized;
+                Vector3 origin;
+                if(!struckFrom.TryGetValue(uid,out origin))origin=Player.main.transform.position;
+                var direction=(origin-position).normalized;
+                bool clear=false;
                 foreach(var axis in new[]{direction,Vector3.up,Vector3.right,Vector3.left,Vector3.forward,Vector3.back,Vector3.down}){
                     Vector3 outside=position+axis*1.2f;
                     if(Physics.CheckSphere(outside,.22f,Physics.DefaultRaycastLayers,QueryTriggerInteraction.Ignore))continue;
-                    position=SharedStation.SafeDrop(outside,position+axis*.35f);break;
+                    var candidate=SharedStation.SafeDrop(outside,position+axis*.35f);
+                    if(Physics.CheckSphere(candidate,.18f,Physics.DefaultRaycastLayers,QueryTriggerInteraction.Ignore))continue;
+                    position=candidate;clear=true;break;
                 }
+                if(!clear)yield break;
                 var obj=UnityEngine.Object.Instantiate(asset.GetResult(),position,Quaternion.identity);
                 obj.GetComponent<UniqueIdentifier>().Id=uid;LargeWorldEntity.Register(obj);
                 var item=obj.GetComponent<Pickupable>();var body=obj.GetComponent<Rigidbody>();
                 if(body){body.isKinematic=false;body.drag=4;body.useGravity=true;body.collisionDetectionMode=CollisionDetectionMode.ContinuousDynamic;body.WakeUp();}
-                anchors[item]=key;loaded[key]=item;
+                activeStones[uid]=body;struckFrom.Remove(uid);anchors[item]=key;loaded[key]=item;
             }finally{spawningStone.Remove(uid);}
         }
         void DecideRock(string[] f){
@@ -110,7 +141,7 @@ namespace BelowZeroDive
         public bool AllowBreak(BreakableResource rock){
             string key=RockKey(rock);if(key==null)return true;
             if(stones.ContainsKey(key) || ledger==null && (rockRequest!="." || !link.Visible))return false;
-            rocks[key]=rock;
+            rocks[key]=rock;struckFrom[StoneId(key)]=Player.main.transform.position;
             var choice=roll.Invoke(rock,null);
             var mineral=rock.defaultPrefabTechType;
             if(choice!=null)foreach(var entry in rock.prefabList)if(object.ReferenceEquals(entry.prefabReference,choice)){mineral=entry.prefabTechType;break;}
@@ -121,11 +152,12 @@ namespace BelowZeroDive
         string RockFrame(){
             if(ledger==null && Time.realtimeSinceStartup>rockRequestUntil)rockRequest=".";
             if(ledger==null)return rockCursor+";"+rockRequest;
-            return peerRockCursor+";"+(peerRockCursor<breaks.Count?breaks[peerRockCursor]:".");
+            return peerRockCursor+";"+(peerRockCursor<breaks.Count?breaks[peerRockCursor]:".")+";"+StoneMotion();
         }
         void ReadRockFrame(string frame){
             var parts=frame.Split(';');int index;
-            if(parts.Length!=2 || !int.TryParse(parts[0],out index) || index<0)return;
+            if((parts.Length!=2 && parts.Length!=3) || !int.TryParse(parts[0],out index) || index<0)return;
+            if(ledger==null && parts.Length==3)ReadStoneMotion(parts[2]);
             var f=parts[1].Split(',');
             if(ledger!=null){
                 peerRockCursor=Math.Min(index,breaks.Count);
@@ -135,7 +167,7 @@ namespace BelowZeroDive
                 BreakableResource rock;
                 if(rocks.TryGetValue(f[0],out rock) && rock && rock.defaultPrefabTechType.ToString()!=f[1] &&
                     !rock.prefabList.Any(r=>r.prefabTechType.ToString()==f[1]))return;
-                DecideRock(f);
+                struckFrom[StoneId(f[0])]=new Vector3(p.X,p.Y,p.Z);DecideRock(f);
             }else if(index==rockCursor && ValidRock(f)){RememberRock(f);rockCursor++;}
         }
     }

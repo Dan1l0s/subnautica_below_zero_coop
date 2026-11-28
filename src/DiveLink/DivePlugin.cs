@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace BelowZeroDive
 {
-    [BepInPlugin("local.belowzero.divelink", "Dive Link", "0.15.0")]
+    [BepInPlugin("local.belowzero.divelink", "Dive Link", "0.16.0")]
     public sealed partial class DivePlugin : BaseUnityPlugin
     {
         DiveLink link;
@@ -61,7 +61,7 @@ namespace BelowZeroDive
             catch (SocketException e) { error = e.Message; menu = true; }
         }
 
-        void StopLink() {UnwatchBag();lastArrival=null;nextArrival=0;if(guestBackup!=null){StopCoroutine(guestBackup);guestBackup=null;}if(vault!=null){vault.Dispose();vault=null;}vaultNotice="";if(body!=null){body.Dispose();body=null;}if(Wildlife.Active!=null)Wildlife.Active.Worm.Clear();Wildlife.Active=null;Expedition.Active=null;if(Construction.Active!=null){Construction.Active.Dispose();Construction.Active=null;}if(Fleet.Active!=null){Fleet.Active.Dispose();Fleet.Active=null;} if(SharedStation.Active!=null){SharedStation.Active.Dispose();SharedStation.Active=null;} if(Harvest.Active!=null)Harvest.Active.ClearPopulation();Harvest.Active=null; if (link != null) link.Dispose(); link = null; }
+        void StopLink() {UnwatchBag();lastArrival=null;nextArrival=0;if(guestBackup!=null){StopCoroutine(guestBackup);guestBackup=null;}if(vault!=null){vault.Dispose();vault=null;}vaultNotice="";if(body!=null){body.Dispose();body=null;}if(Wildlife.Active!=null)Wildlife.Active.Clear();Wildlife.Active=null;Expedition.Active=null;if(Construction.Active!=null){Construction.Active.Dispose();Construction.Active=null;}if(Fleet.Active!=null){Fleet.Active.Dispose();Fleet.Active=null;} if(SharedStation.Active!=null){SharedStation.Active.Dispose();SharedStation.Active=null;} if(Harvest.Active!=null)Harvest.Active.ClearPopulation();Harvest.Active=null; if (link != null) link.Dispose(); link = null; }
         void OnDestroy() { Camera.onPreCull-=AlignCabinView;StopLink(); }
         void OnGUI()
         {
@@ -80,7 +80,7 @@ namespace BelowZeroDive
             bool paused=IngameMenu.main!=null && IngameMenu.main.selected;
             if(!menu && !paused)return;
             GUILayout.BeginArea(new Rect(15, 60, 380, 295), GUI.skin.box);
-            GUILayout.Label("Dive Link 0.15");
+            GUILayout.Label("Dive Link 0.16");
             if (link == null)
             {
                 if (GUILayout.Button("Создать сессию")) StartLink(true);

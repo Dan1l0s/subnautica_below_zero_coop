@@ -262,7 +262,7 @@ public partial class PairQA {
         var asset=CraftData.GetPrefabForTechTypeAsync(TechType.LimestoneChunk,false);yield return asset;
         var pt=site+Vector3.forward*1.5f;
         var obj=Instantiate(asset.GetResult(),pt,Quaternion.identity);
-        Player.main.SetPosition(pt+Vector3.back*1.2f);MainCameraControl.main.LookAt(pt);
+        Player.main.SetPosition(pt+(role=="guest"?Vector3.forward:Vector3.back)*1.2f);MainCameraControl.main.LookAt(pt);
         var ore=obj.GetComponentInChildren<BreakableResource>();
         string key=(string)AccessTools.Method(typeof(Harvest),"RockKey").Invoke(null,new object[]{ore});
         if(key==null)throw new Exception("Missing outcrop: "+CraftData.GetTechType(ore.gameObject)+" chances="+ore.numChances+" default="+ore.defaultPrefabTechType+" table="+string.Join(",",ore.prefabList.Select(r=>r.prefabTechType.ToString()).ToArray()));
@@ -279,8 +279,26 @@ public partial class PairQA {
         if(!drop || obj.activeSelf)throw new Exception("Shared limestone failed "+role+" source="+obj.activeSelf);
         var pickup=drop.GetComponent<Pickupable>();
         if(!pickup || (pickup.GetTechType()!=TechType.Copper && pickup.GetTechType()!=TechType.Titanium))throw new Exception("Wrong limestone product");
+        var spawn=drop.transform.position;
+        var rb=drop.GetComponent<Rigidbody>();if(!rb)throw new Exception("Outcrop has no dynamic body");
+        float start=Time.realtimeSinceStartup;float travelled=0;
+        while(Time.realtimeSinceStartup-start<1.1f){travelled=Mathf.Max(travelled,Vector3.Distance(spawn,drop.transform.position));yield return null;}
+        if(travelled<.08f)throw new Exception("Stone stayed fixed in open water: "+travelled+" kinematic="+rb.isKinematic);
+        File.WriteAllText(Path.Combine(signals,role+"-stone-travel"),travelled.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        yield return new WaitForSecondsRealtime(4);
         Signal(role+"-shared-drop");
         while(!Has("host-shared-drop")||!Has("guest-shared-drop"))yield return null;
+        var file=Path.Combine(signals,"host-ground-position");
+        if(role=="host")File.WriteAllText(file,JsonUtility.ToJson(new BoxView{pos=drop.transform.position}));
+        while(!File.Exists(file))yield return null;
+        if(role=="guest"){
+            var hostPoint=JsonUtility.FromJson<BoxView>(File.ReadAllText(file)).pos;
+            float gap=Vector3.Distance(hostPoint,drop.transform.position);
+            File.WriteAllText(Path.Combine(signals,"stone-position-gap"),gap.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            if(gap>.45f)throw new Exception("Stone simulation differs between peers by "+gap+" metres");
+            Signal("guest-stone-aligned");
+        }
+        while(!Has("guest-stone-aligned"))yield return null;
         Player.main.SetPosition(drop.transform.position+Vector3.up);
         pickup.OnHandClick(Player.main.GetComponent<GUIHand>());
         yield return new WaitForSecondsRealtime(5);
@@ -315,6 +333,24 @@ public partial class PairQA {
         UniqueIdentifier actual=null;
         while(!UniqueIdentifier.TryGetIdentifier(nativeId,out actual) && Time.realtimeSinceStartup<limit)yield return null;
         if(!actual)throw new Exception("Natural outcrop drop missing on "+role);
+        if(role=="guest"){
+            var mineral=actual.GetComponent<Pickupable>();var kind=mineral.GetTechType();
+            var layer=Physics.DefaultRaycastLayers;bool reachable=false;
+            foreach(var axis in new[]{Vector3.up,Vector3.right,Vector3.left,Vector3.forward,Vector3.back}){
+                var eye=actual.transform.position+axis*1.3f;
+                if(Physics.CheckSphere(eye,.22f,layer,QueryTriggerInteraction.Ignore))continue;
+                RaycastHit hit;
+                if(Physics.Raycast(eye,-axis,out hit,1.3f,layer,QueryTriggerInteraction.Ignore) &&
+                    hit.collider.GetComponentInParent<Pickupable>()!=mineral && hit.distance<1.13f)continue;
+                Player.main.SetPosition(eye);MainCameraControl.main.LookAt(actual.transform.position);
+                reachable=true;break;
+            }
+            if(!reachable)throw new Exception("No unobstructed approach to natural rock product");
+            int before=Inventory.main.container.GetCount(kind);
+            yield return new WaitForSecondsRealtime(.25f);
+            mineral.OnHandClick(Player.main.GetComponent<GUIHand>());
+            yield return AwaitLoot(()=>Inventory.main.container.GetCount(kind)==before+1,"natural rock pickup");
+        }
         Signal(role+"-natural-outcrop");
         while(!Has("host-natural-outcrop")||!Has("guest-natural-outcrop"))yield return null;
         Signal(role+"-pass");

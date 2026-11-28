@@ -128,15 +128,21 @@ namespace BelowZeroDive
             }
         }
         public bool ShowsPanel {get{return panel;}}
-        bool Pick(Vector3 center,float radius,Camera camera,ref float best){
-            var delta=center-camera.transform.position;float along=Vector3.Dot(delta,camera.transform.forward);
-            if(along<=0||along>4.5f||(delta-camera.transform.forward*along).sqrMagnitude>radius*radius||along>=best)return false;
+        bool Pick(Vector3 center,float radius,Transform camera,ref float best){
+            var delta=center-camera.position;float along=Vector3.Dot(delta,camera.forward);
+            if(along<=0||along>4.5f||(delta-camera.forward*along).sqrMagnitude>radius*radius||along>=best)return false;
             RaycastHit hit;
-            if(Physics.Raycast(camera.transform.position,camera.transform.forward,out hit,along,~0,QueryTriggerInteraction.Ignore)
+            if(Physics.Raycast(camera.position,camera.forward,out hit,along,~0,QueryTriggerInteraction.Ignore)
                 && hit.distance+radius+0.35f<along)return false;
             best=along;return true;
         }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static bool InventoryKeyDown(){return Input.GetKeyDown(KeyCode.E);}
         void Interaction(){
+            if(pendingClick!=null){
+                var action=pendingClick;pendingClick=null;
+                if(!fault && view!=null && command=="." && Player.main.IsAlive() && (store!=null || link.Visible))action();
+            }
             if(Fleet.Active!=null && Fleet.Active.HasPassengerSeat){
                 look=null;if(Fleet.Active.SeatKey())consumedFrame=Time.frameCount;
                 return;
@@ -150,15 +156,17 @@ namespace BelowZeroDive
                 return;
             }
             look=null;
-            if(view==null||MainCameraControl.main==null||(store==null&&!link.Visible)||Time.timeScale==0||Player.main.GetPDA().isInUse)return;
-            var cam=MainCameraControl.main.GetComponentInChildren<Camera>();if(!cam)cam=Camera.main;if(!cam)return;float best=float.MaxValue;
+            if(view==null||!SNCameraRoot.main||(store==null&&!link.Visible)||Time.timeScale==0||Player.main.GetPDA().isInUse)return;
+            var cam=SNCameraRoot.main.GetAimingTransform();if(!cam)return;float best=float.MaxValue;
             foreach(var b in view.boxes)if(b.capacity>0 && Range(BoxPosition(b))<=25 && Pick(BoxPosition(b)+Vector3.up*.55f,.95f,cam,ref best))look=b.id;
             if(Together){
                 var center=Point(link.Remote);
-                foreach(float height in new[]{0f,.8f,-.55f})if(Pick(center+Vector3.up*height,.85f,cam,ref best))look=link.PeerProfile;
+                // The network origin is at the feet when standing. Aim may intersect the head, torso or a swimming diver.
+                if(Pick(center+Vector3.up*1.55f,.55f,cam,ref best) ||
+                    Pick(center+Vector3.up*.75f,.7f,cam,ref best) || Pick(center,.8f,cam,ref best))look=link.PeerProfile;
             }
             if(look==null && Fleet.Active!=null && Fleet.Active.SeatKey()){consumedFrame=Time.frameCount;return;}
-            if(look!=null&&Input.GetKeyDown(KeyCode.E))Open(look);
+            if(look!=null && InventoryKeyDown())Open(look);
         }
         internal bool NativeStorage(StorageContainer storage){
             var furniture=storage.GetComponentInParent<Constructable>();
@@ -207,19 +215,21 @@ namespace BelowZeroDive
             if(f.Length==2)return label+" ("+Mathf.RoundToInt(ItemData.Amount(f[1]))+")";
             return label;
         }
+        Action pendingClick;
         void Contents(string owner,bool mine){
             if(view==null)return;
+            string destination=focus;
             foreach(var g in view.items.Where(i=>i.owner==owner).GroupBy(i=>i.kind)){
                 var item=g.First();
-                if(GUILayout.Button(Label(item.kind)+"  ×"+g.Count()))Request(focus,item.id,item.version,mine?"put":"take");
+                if(GUILayout.Button(Label(item.kind)+"  ×"+g.Count()))pendingClick=()=>Request(destination,item.id,item.version,mine?"put":"take");
             }
             if(mine){
                 foreach(var g in Backpack().Values.GroupBy(p=>NativeParcel.Preview(p))){
-                    if(GUILayout.Button(Label(g.Key)+"  ×"+g.Count()))OfferNative(g.First(),focus);
+                    if(GUILayout.Button(Label(g.Key)+"  ×"+g.Count())){var selected=g.First();pendingClick=()=>OfferNative(selected,destination); }
                 }
             }else if(focus==link.PeerProfile){
                 foreach(var g in remoteNative.Where(k=>!view.items.Any(i=>i.id==k.Key)).GroupBy(k=>k.Value)){
-                    if(GUILayout.Button(Label(g.Key)+"  ×"+g.Count()))Request(focus,g.First().Key,0,"native");
+                    if(GUILayout.Button(Label(g.Key)+"  ×"+g.Count())){string selected=g.First().Key;pendingClick=()=>Request(destination,selected,0,"native");}
                 }
             }
         }
