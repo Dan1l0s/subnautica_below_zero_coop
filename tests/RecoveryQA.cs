@@ -9,6 +9,10 @@ using BelowZeroDive;
 public partial class PairQA
 {
     IEnumerator WildlifeTest(){
+        var natural=FindObjectsOfType<Creature>().Where(c=>(c.transform.position-site).sqrMagnitude<=6400)
+            .Select(c=>c.GetComponent<PrefabIdentifier>()).Where(id=>id && !string.IsNullOrEmpty(id.Id))
+            .Select(id=>id.ClassId+" "+id.Id).OrderBy(s=>s,StringComparer.Ordinal).ToArray();
+        File.WriteAllLines(Path.Combine(signals,role+"-native-wildlife"),natural);
         var asset=CraftData.GetPrefabForTechTypeAsync(TechType.BruteShark,false);yield return asset;
         string file=Path.Combine(signals,"shark-id");
         if(role=="host")File.WriteAllText(file,Guid.NewGuid().ToString("D"));

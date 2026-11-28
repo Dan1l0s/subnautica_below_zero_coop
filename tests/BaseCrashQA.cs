@@ -9,42 +9,63 @@ using BelowZeroDive;
 public partial class PairQA
 {
     IEnumerator LockerCraftTest(){
-        Base b=null;
+        var recipes=new[]{TechType.Glass,TechType.CopperWire,TechType.TitaniumIngot,TechType.WiringKit,TechType.PlasteelIngot,TechType.EnameledGlass};
+        Base habitat=null;StorageContainer bin=null;PowerRelay relay=null;
         if(role=="host"){
-            yield return CreateHabitat(created=>b=created);
+            yield return CreateHabitat(created=>habitat=created);
             foreach(var type in new[]{TechType.SmallLocker,TechType.Fabricator}){
                 var asset=CraftData.GetPrefabForTechTypeAsync(type,false);yield return asset;
-                var obj=Instantiate(asset.GetResult(),b.GetComponent<SubRoot>().modulesRoot,false);
-                obj.transform.position=b.GetComponent<SubRoot>().modulesRoot.position+Vector3.right*(type==TechType.SmallLocker?1:2);
+                var obj=Instantiate(asset.GetResult(),habitat.GetComponent<SubRoot>().modulesRoot,false);
+                obj.transform.position=habitat.GetComponent<SubRoot>().modulesRoot.position+Vector3.right*(type==TechType.SmallLocker?1:2);
                 var c=obj.GetComponent<Constructable>();c._constructed=false;c.constructedAmount=1;c.SetIsInside(true);c.SetState(true,true);
-                if(type==TechType.SmallLocker){
-                    var quartz=CraftData.GetPrefabForTechTypeAsync(TechType.Quartz,false);yield return quartz;
-                    for(int i=0;i<2;i++){
-                        var item=CraftData.InstantiateFromPrefab(quartz.GetResult(),TechType.Quartz,true).GetComponent<Pickupable>();
-                        item.Pickup(false);obj.GetComponentInChildren<StorageContainer>(true).container.AddItem(item);
+                if(type==TechType.SmallLocker)bin=obj.GetComponentInChildren<StorageContainer>(true);
+            }
+            var source=new GameObject("QA fabricator supply").AddComponent<PowerSource>();source.transform.SetParent(habitat.transform,false);
+            source.maxPower=135;source.power=90;relay=habitat.GetComponent<PowerRelay>();relay.AddInboundPower(source);
+            while(!relay.IsPowered())yield return null;
+        }
+        foreach(var recipe in recipes){
+            if(role=="host"){
+                KnownTech.Add(recipe,false,false);
+                // Add only missing ingredients, retaining products from earlier recipes in the same locker.
+                foreach(var ingredient in TechData.GetIngredients(recipe)){
+                    int present=View().items.Count(i=>i.kind==ingredient.techType.ToString() && i.owner.StartsWith("B"));
+                    var asset=CraftData.GetPrefabForTechTypeAsync(ingredient.techType,false);yield return asset;
+                    for(int i=present;i<ingredient.amount;i++){
+                        var item=CraftData.InstantiateFromPrefab(asset.GetResult(),ingredient.techType,true).GetComponent<Pickupable>();
+                        item.Pickup(false);bin.container.AddItem(item);
                     }
                 }
+                float before=relay.GetPower();Signal("fabricator-"+recipe);
+                while(!Has("guest-made-"+recipe))yield return null;
+                if(Math.Abs(relay.GetPower()-(before-5))>.1)throw new Exception("Wrong energy charge for "+recipe);
+            }else{
+                BoxView box=null;ItemView[] available=null;
+                while(true){
+                    if(Has("fabricator-"+recipe) && View()!=null){
+                        box=View().boxes.FirstOrDefault(v=>v.tech==(int)TechType.SmallLocker && v.fabricator);
+                        if(box!=null){
+                            available=View().items.Where(i=>i.owner=="B"+box.id).ToArray();
+                            if(TechData.GetIngredients(recipe).All(cost=>available.Count(i=>i.kind==cost.techType.ToString())>=cost.amount))break;
+                        }
+                    }
+                    yield return null;
+                }
+                Player.main.SetPosition(box.pos+Vector3.up);yield return new WaitForSecondsRealtime(.8f);
+                var selected=TechData.GetIngredients(recipe).SelectMany(cost=>available.Where(i=>i.kind==cost.techType.ToString())
+                    .OrderBy(i=>i.id,StringComparer.Ordinal).Take(cost.amount)).ToArray();
+                var inputs=string.Join(":",selected.Select(i=>i.id+"."+i.version).ToArray());
+                var request=AccessTools.Method(typeof(SharedStation),"Request");
+                var args=new object[]{box.id,CargoStore.Id(View().world+"|"+box.id+"|"+recipe+"|"+inputs),0,"craft:"+recipe+":"+inputs};
+                request.Invoke(SharedStation.Active,args);
+                int expected=available.Count(i=>i.kind==recipe.ToString())+TechData.GetCraftAmount(recipe);
+                while(View().items.Count(i=>i.owner=="B"+box.id && i.kind==recipe.ToString())!=expected)yield return null;
+                request.Invoke(SharedStation.Active,args);yield return new WaitForSecondsRealtime(1.5f);
+                if(View().items.Any(i=>selected.Any(spent=>spent.id==i.id)) ||
+                    View().items.Count(i=>i.owner=="B"+box.id)!=available.Length-selected.Length+TechData.GetCraftAmount(recipe))
+                    throw new Exception("Inputs or outputs diverged for "+recipe);
+                Signal("guest-made-"+recipe);
             }
-            var source=new GameObject("QA fabricator supply").AddComponent<PowerSource>();source.transform.SetParent(b.transform,false);
-            source.maxPower=135;source.power=90;var relay=b.GetComponent<PowerRelay>();relay.AddInboundPower(source);
-            KnownTech.Add(TechType.Glass,false,false);
-            while(!relay.IsPowered())yield return null;
-            Signal("fabricator-ready");while(!Has("guest-made-glass"))yield return null;
-            if(Math.Abs(relay.GetPower()-85)>.1)throw new Exception("Wrong fabricator energy charge: "+relay.GetPower());
-        }else{
-            while(!Has("fabricator-ready") || View()==null || View().items.Count(i=>i.kind=="Quartz")!=2)yield return null;
-            var box=View().boxes.Single(v=>v.tech==(int)TechType.SmallLocker);
-            Player.main.SetPosition(box.pos+Vector3.up);
-            yield return new WaitForSecondsRealtime(1);
-            var inputs=string.Join(":",View().items.Where(i=>i.owner=="B"+box.id).OrderBy(i=>i.id,StringComparer.Ordinal).Select(i=>i.id+"."+i.version).ToArray());
-            var request=AccessTools.Method(typeof(SharedStation),"Request");
-            var args=new object[]{box.id,CargoStore.Id(View().world+"|"+box.id+"|Glass|"+inputs),0,"craft:Glass:"+inputs};
-            request.Invoke(SharedStation.Active,args);
-            while(!View().items.Any(i=>i.kind=="Glass"))yield return null;
-            request.Invoke(SharedStation.Active,args);yield return new WaitForSecondsRealtime(3);
-            if(View().items.Count(i=>i.owner=="B"+box.id)!=1 || View().items.Single(i=>i.owner=="B"+box.id).kind!="Glass")
-                throw new Exception("Crafted output or source materials diverged");
-            Signal("guest-made-glass");
         }
     }
     IEnumerator CheckBaseUtilities(Base habitat){
