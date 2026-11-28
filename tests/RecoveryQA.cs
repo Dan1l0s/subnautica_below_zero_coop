@@ -109,9 +109,20 @@ public partial class PairQA
         yield return HullTest();
         yield return WildlifeTest();
         var story=Story.StoryGoalManager.main;
-        var location=story.locationGoalTracker.goalData.goals.FirstOrDefault(g=>g!=null && g.goalType==Story.GoalType.Story && !story.IsGoalComplete(g.key));
+        var location=story.locationGoalTracker.goalData.goals.Where(g=>g!=null && g.goalType==Story.GoalType.Story &&
+            g.minStayDuration<5 && g.delay<5 && (g.preconditionGoals==null || g.preconditionGoals.All(story.IsGoalComplete)) && !story.IsGoalComplete(g.key))
+            .OrderBy(g=>(g.position-site).sqrMagnitude).FirstOrDefault();
         if(role=="guest"){
-            if(location!=null){File.WriteAllText(Path.Combine(signals,"story-location"),location.key);story.OnGoalComplete(location.key);}
+            if(location==null)throw new Exception("No eligible native story location");
+            Player.main.SetPosition(location.position);
+            float deadline=Time.realtimeSinceStartup+25;
+            while(!story.IsGoalComplete(location.key) && Time.realtimeSinceStartup<deadline){
+                Player.main.SetPosition(location.position);
+                yield return new WaitForSecondsRealtime(.2f);
+            }
+            if(!story.IsGoalComplete(location.key))throw new Exception("Native location tracker did not trigger "+location.key);
+            File.WriteAllText(Path.Combine(signals,"story-location"),location.key);
+            Player.main.SetPosition(site);
             story.OnGoalComplete(story.alanDownloadedGoal);
             while(!story.IsGoalComplete(story.alanTransferedGoal))yield return null;
             if(story.IsAlanOnboard())throw new Exception("AL-AN remained onboard after transfer");

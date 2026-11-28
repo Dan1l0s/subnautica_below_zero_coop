@@ -141,22 +141,39 @@ public partial class PairQA:BaseUnityPlugin
                 var obj=Instantiate(asset.GetResult(),site+Vector3.right*8,Quaternion.identity);
                 LargeWorldEntity.Register(obj);
                 craft=tech==TechType.Exosuit?(Component)obj.GetComponentInChildren<Exosuit>():obj.GetComponentInChildren<Hoverbike>();
+                File.WriteAllText(Path.Combine(signals,"vehicle-id-"+tag),craft.GetComponentInParent<PrefabIdentifier>().Id);
                 Signal(tag+"-spawned");
             }else{
-                while(!Has(tag+"-spawned")||!craft){craft=tech==TechType.Exosuit?(Component)FindObjectOfType<Exosuit>():FindObjectOfType<Hoverbike>();yield return null;}
+                while(!Has(tag+"-spawned") || View()==null)yield return null;
+                string raw=File.ReadAllText(Path.Combine(signals,"vehicle-id-"+tag));
+                string mirror=new Guid(CargoStore.Id(View().world+"craft"+CargoStore.Id(raw))).ToString("D");
+                UniqueIdentifier uid;
+                while(!UniqueIdentifier.TryGetIdentifier(mirror,out uid) || !uid)yield return null;
+                craft=tech==TechType.Exosuit?(Component)uid.GetComponentInChildren<Exosuit>():uid.GetComponentInChildren<Hoverbike>();
             }
-            Player.main.ExitCurrentInterior();Player.main.SetPosition(craft.transform.position+Vector3.right);
-            yield return new WaitForSecondsRealtime(.75f);
+            Player.main.ExitCurrentInterior();
+            // Empty Snowfoxes rise rapidly underwater. Approach the current seat, as the normal hand interaction requires.
+            float approach=Time.realtimeSinceStartup+.75f;
+            while(Time.realtimeSinceStartup<approach){Player.main.SetPosition(craft.transform.position+Vector3.right);yield return null;}
             if(role=="guest"){
+                Logger.LogInfo("Board request "+tag+" player="+Player.main.transform.position+" craft="+craft.transform.position+
+                    " fleetWaiting="+AccessTools.Field(typeof(Fleet),"waiting").GetValue(Fleet.Active)+" riding="+AccessTools.Field(typeof(Fleet),"riding").GetValue(Fleet.Active));
                 BoardOther(craft);float end=Time.realtimeSinceStartup+5;
                 while(!PilotsOther(craft)&&Time.realtimeSinceStartup<end)yield return null;
+                if(!PilotsOther(craft)){
+                    throw new Exception("Board denied for "+tag+" guest="+Player.main.transform.position+" vehicle="+craft.transform.position+
+                        " host="+File.ReadAllText(Path.Combine(signals,"park-"+tag))+" pending="+AccessTools.Field(typeof(Fleet),"asked").GetValue(Fleet.Active));
+                }
                 Check(PilotsOther(craft),tag+"-pilot");
                 while(!Has("host-"+tag+"-excluded"))yield return null;
                 LeaveOther(craft);yield return new WaitForSecondsRealtime(1);
                 Check(!PilotsOther(craft),tag+"-released");
                 while(!Has("host-"+tag+"-pilot"))yield return null;
             }else{
-                while(!Has("guest-"+tag+"-pilot"))yield return null;
+                while(!Has("guest-"+tag+"-pilot")){
+                    File.WriteAllText(Path.Combine(signals,"park-"+tag),craft.transform.position.ToString("F1"));
+                    yield return new WaitForSecondsRealtime(.3f);
+                }
                 BoardOther(craft);Check(!PilotsOther(craft),tag+"-excluded");
                 while(!Has("guest-"+tag+"-released"))yield return null;
                 yield return new WaitForSecondsRealtime(.5f);Player.main.SetPosition(craft.transform.position+Vector3.right);
