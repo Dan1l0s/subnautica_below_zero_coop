@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.IO.Compression;
 using System.Collections;
 using System.Collections.Generic;
@@ -16,9 +17,11 @@ namespace BelowZeroDive
         public int[] cells,faces;public byte[] links;public bool[] glass;
         public static FloorPlan Read(Base b,string id){
             Int3 s=b.GetSize();if(s.x<1||s.y<1||s.z<1||(long)s.x*s.y*s.z>4096||b.cells==null||b.faces==null)return null;
+            int count=s.x*s.y*s.z;
+            if(b.cells.Length<count || b.faces.Length<6*count || b.links==null || b.links.Length<count || b.isGlass==null || b.isGlass.Length<count)return null;
             return new FloorPlan{id=id,pos=b.transform.position,rot=b.transform.rotation,sx=s.x,sy=s.y,sz=s.z,
                 ax=b.anchor.x,ay=b.anchor.y,az=b.anchor.z,ox=b.cellOffset.x,oy=b.cellOffset.y,oz=b.cellOffset.z,
-                cells=Array.ConvertAll(b.cells,c=>(int)c),faces=Array.ConvertAll(b.faces,f=>(int)f),links=b.links,glass=b.isGlass};
+                cells=b.cells.Take(count).Select(c=>(int)c).ToArray(),faces=b.faces.Take(6*count).Select(f=>(int)f).ToArray(),links=b.links.Take(count).ToArray(),glass=b.isGlass.Take(count).ToArray()};
         }
         public bool Valid(){
             long n=(long)sx*sy*sz;
@@ -140,9 +143,9 @@ namespace BelowZeroDive
             try{
                 var template=UnityEngine.Object.Instantiate(prefab,staging.transform,false);
                 Base b=template.GetComponent<Base>();b.isGhost=true;b.SetSize(new Int3(p.sx,p.sy,p.sz));
-                for(int i=0;i<b.cells.Length;i++)b.cells[i]=(Base.CellType)p.cells[i];
-                for(int i=0;i<b.faces.Length;i++)b.faces[i]=(Base.FaceType)p.faces[i];
-                Array.Copy(p.links,b.links,b.links.Length);Array.Copy(p.glass,b.isGlass,b.isGlass.Length);
+                for(int i=0;i<p.cells.Length;i++)b.cells[i]=(Base.CellType)p.cells[i];
+                for(int i=0;i<p.faces.Length;i++)b.faces[i]=(Base.FaceType)p.faces[i];
+                Array.Copy(p.links,b.links,p.links.Length);Array.Copy(p.glass,b.isGlass,p.glass.Length);
                 b.anchor=new Int3(p.ax,p.ay,p.az);b.cellOffset=new Int3(p.ox,p.oy,p.oz);
                 b.RebuildGeometry();objects[p.id]=CopyMeshes(template,p.pos,p.rot);
             }finally{UnityEngine.Object.Destroy(staging);}

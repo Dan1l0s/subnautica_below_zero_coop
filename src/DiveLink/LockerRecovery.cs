@@ -51,7 +51,7 @@ namespace BelowZeroDive
         }
         readonly Dictionary<string,string> removedLockers=new Dictionary<string,string>();
         public bool IsRemoved(string key){return removedLockers.ContainsKey(key);}
-        public string[] RemovedIds(){return removedLockers.Values.ToArray();}
+        public string[] RemovedIds(){return removedLockers.Values.Concat(deletedBases).ToArray();}
         public bool Dismantle(Constructable locker,string recipient){
             if(!host || !locker || !locker.constructed || !locker.GetComponentInParent<Base>() ||
                 !Furniture(locker.techType))return false;
@@ -96,6 +96,7 @@ namespace BelowZeroDive
             int count=lockerRecords.Count;
             while(count-->0){
                 var record=lockerRecords.Dequeue();
+                if(deletedBases.Contains(record.parent))continue;
                 if(IsRemoved(record.box.id))continue;
                 UniqueIdentifier parent;
                 if(!UniqueIdentifier.TryGetIdentifier(record.parent,out parent)||!parent||!parent.GetComponent<Base>()){

@@ -139,6 +139,7 @@ namespace BelowZeroDive
         public bool Intercept(Pickupable p)
         {
             if(SharedStation.Active!=null && SharedStation.Active.Imported(p))return false;
+            if(Wildlife.Active!=null && Wildlife.Active.HiddenFish(p))return false;
             string fish=Wildlife.Active==null || !p?null:Wildlife.Active.CatchKey(p);
             if(!Supported(p) && fish==null)return true;
             if(!Loose(p) || !Inventory.main.container.HasRoomFor(p))return false;

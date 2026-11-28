@@ -12,6 +12,13 @@ namespace BelowZeroDive
     {
         internal static Wildlife Active;
         readonly bool host;
+        readonly MonoBehaviour runner;
+        bool closed;
+        readonly HashSet<string> spawning=new HashSet<string>();
+        readonly Dictionary<string,Creature> replicas=new Dictionary<string,Creature>();
+        readonly Dictionary<Creature,float> unmatched=new Dictionary<Creature,float>();
+        readonly Dictionary<Creature,Collider[]> hiddenColliders=new Dictionary<Creature,Collider[]>();
+        readonly Dictionary<Creature,Renderer[]> hidden=new Dictionary<Creature,Renderer[]>();
         readonly DiveLink link;
         readonly HashSet<Creature> loaded=new HashSet<Creature>();
         readonly Dictionary<Creature,float> samples=new Dictionary<Creature,float>();
@@ -98,14 +105,14 @@ namespace BelowZeroDive
             In(parts[1]);ApplyDeath(parts[2]);if(parts.Length==4)Worm.Receive(parts[3]);
         }
         static readonly CultureInfo culture=CultureInfo.InvariantCulture;
-        internal Wildlife(bool host,DiveLink link,MonoBehaviour runner){this.host=host;this.link=link;Worm=new WormView(link);
+        internal Wildlife(bool host,DiveLink link,MonoBehaviour runner){this.host=host;this.link=link;this.runner=runner;Worm=new WormView(link);
             if(host)link.WildlifeOut=Out;else link.WildlifeIn=In;
             if(host)runner.StartCoroutine(LoadKnives());
             foreach(var c in UnityEngine.Object.FindObjectsOfType<Creature>())Observe(c,true);
         }
         internal void Observe(Creature c,bool enabled){
             if(enabled)loaded.Add(c);
-            else{loaded.Remove(c);wounded.Remove(c);leases.Remove(c);piloted.Remove(c);Forget(c);}
+            else{Reveal(c);unmatched.Remove(c);loaded.Remove(c);wounded.Remove(c);leases.Remove(c);piloted.Remove(c);Forget(c);}
         }
         void Forget(Creature c){
             string id;
@@ -139,6 +146,37 @@ namespace BelowZeroDive
             var p=c.GetComponent<Pickupable>();
             return p && CatchKey(p)==key?p:null;
         }
+        void Reveal(Creature c){
+            Renderer[] renderers;
+            if(hidden.TryGetValue(c,out renderers)){
+                foreach(var renderer in renderers)if(renderer)renderer.forceRenderingOff=false;
+                hidden.Remove(c);
+                Collider[] colliders;
+                if(hiddenColliders.TryGetValue(c,out colliders)){
+                    foreach(var collider in colliders)if(collider)collider.enabled=true;
+                    hiddenColliders.Remove(c);
+                }
+            }
+        }
+        System.Collections.IEnumerator SpawnReplica(string id,string classId,Vector3 pos){
+            try{
+                var request=UWE.PrefabDatabase.GetPrefabAsync(classId);yield return request;
+                GameObject prefab;
+                if(closed || !link.Visible || !Player.main || (Player.main.transform.position-pos).sqrMagnitude>10000 ||
+                    (Harvest.Active!=null && Harvest.Active.RetiredFish(id)) || encounters.ContainsKey(id) || !request.TryGetPrefab(out prefab) || !prefab || !prefab.GetComponent<Creature>())yield break;
+                var staging=new GameObject("Dive Link wildlife staging");staging.SetActive(false);
+                try{
+                    var copy=UnityEngine.Object.Instantiate(prefab,pos,Quaternion.identity,staging.transform);
+                    var entity=copy.GetComponent<LargeWorldEntity>();if(entity)UnityEngine.Object.DestroyImmediate(entity);
+                    var uid=copy.GetComponent<PrefabIdentifier>();uid.Id=Guid.NewGuid().ToString("D");
+                    var creature=copy.GetComponent<Creature>();
+                    encounters[id]=creature;hostIds[creature]=id;replicas[id]=creature;
+                    samples[creature]=Time.realtimeSinceStartup;
+                    copy.SetActive(true);copy.transform.SetParent(null,true);
+                }finally{UnityEngine.Object.Destroy(staging);}
+            }finally{spawning.Remove(id);}
+        }
+        internal bool HiddenFish(Pickupable p){var c=p?p.GetComponent<Creature>():null;return c && hidden.ContainsKey(c);}
         Creature Resolve(string id,string classId,Vector3 pos){
             Creature existing;
             if(encounters.TryGetValue(id,out existing)){
@@ -150,7 +188,7 @@ namespace BelowZeroDive
                 var prefab=uid as PrefabIdentifier;
                 if(prefab && prefab.ClassId==classId){
                     var exact=prefab.GetComponent<Creature>();
-                    if(Free(exact)){Forget(exact);chosen=exact;}
+                    if(Free(exact) && !hostIds.ContainsKey(exact))chosen=exact;
                 }
             }
             if(!chosen){
@@ -165,12 +203,38 @@ namespace BelowZeroDive
                     nearest=distance;chosen=c;
                 }
             }
-            if(chosen){encounters[id]=chosen;hostIds[chosen]=id;}
+            if(!chosen && spawning.Add(id))runner.StartCoroutine(SpawnReplica(id,classId,pos));
+            if(chosen){Reveal(chosen);unmatched.Remove(chosen);encounters[id]=chosen;hostIds[chosen]=id;}
             return chosen;
         }
         void Cleanup(){
             if(Time.realtimeSinceStartup<nextCleanup)return;
-            nextCleanup=Time.realtimeSinceStartup+1;
+            float now=Time.realtimeSinceStartup;
+            nextCleanup=now+1;
+            foreach(var pair in replicas.ToArray()){
+                float seen;
+                if(pair.Value && samples.TryGetValue(pair.Value,out seen) && now-seen<5 && link.Visible)continue;
+                if(pair.Value){Forget(pair.Value);UnityEngine.Object.Destroy(pair.Value.gameObject);}
+                replicas.Remove(pair.Key);
+            }
+            var peer=new Vector3(link.Remote.X,link.Remote.Y,link.Remote.Z);
+            foreach(var c in loaded){
+                if(!c)continue;
+                if(!link.Visible || !Player.main || hostIds.ContainsKey(c) || (peer-c.transform.position).sqrMagnitude>900 ||
+                    (Player.main.transform.position-c.transform.position).sqrMagnitude>900 || !Free(c)){
+                    Reveal(c);unmatched.Remove(c);continue;
+                }
+                if(hidden.ContainsKey(c) || !c.GetComponent<Pickupable>())continue;
+                float since;
+                if(!unmatched.TryGetValue(c,out since)){unmatched[c]=now;continue;}
+                if(now-since<3)continue;
+                var renderers=c.GetComponentsInChildren<Renderer>(true).Where(r=>!r.forceRenderingOff).ToArray();
+                foreach(var renderer in renderers)renderer.forceRenderingOff=true;
+                hidden[c]=renderers;
+                var colliders=c.GetComponentsInChildren<Collider>(true).Where(col=>col.enabled).ToArray();
+                foreach(var col in colliders)col.enabled=false;
+                hiddenColliders[c]=colliders;
+            }
             foreach(var c in hostIds.Keys.Where(c=>!c || !samples.ContainsKey(c) || Time.realtimeSinceStartup-samples[c]>6).ToArray())Forget(c);
         }
         bool Granted(Creature c){
@@ -248,12 +312,17 @@ namespace BelowZeroDive
             Track track;if(tracks.TryGetValue(c,out track)){track.Release();tracks.Remove(c);}
         }
         internal void Clear(){
+            closed=true;
+            foreach(var c in hidden.Keys.ToArray())Reveal(c);
+            foreach(var c in replicas.Values)if(c)UnityEngine.Object.Destroy(c.gameObject);
+            replicas.Clear();
             foreach(var track in tracks.Values)track.Release();
             tracks.Clear();Worm.Clear();link.WildlifeIn=null;link.WildlifeOut=null;
         }
         internal void Animate(){
             Worm.Tick();
             if(host)return;
+            Cleanup();
             float now=Time.realtimeSinceStartup;
             foreach(var pair in tracks){
                 var c=pair.Key;var track=pair.Value;

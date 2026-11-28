@@ -148,7 +148,7 @@ namespace BelowZeroDive
             mirrors.Update(new StationView{boxes=recovery,bases=new FloorPlan[0]});
             var plans=new List<FloorPlan>();var utilities=new List<HabitatState>();
             foreach(Base b in UnityEngine.Object.FindObjectsOfType<Base>()){
-                if(b.isGhost||!b.isPlaced)continue;
+                if(b.isGhost)continue;
                 string id=Identity(b);if(id==null)continue;
 
                 RestorePowerCharges(b,id);
@@ -178,7 +178,10 @@ namespace BelowZeroDive
                     if(f[2]!=".")Process(peer,f[2],new Vector3(link.Remote.X,link.Remote.Y,link.Remote.Z));
                 }else if(f.Length==3){
                     commandAck=f[2];
-                    stream.Receive(f[0],bytes=>{var next=StationView.Unpack(bytes);if(view!=null&&next.world!=view.world)command=".";view=next;remoteImported.Clear();foreach(var entry in view.items)remoteImported.Add(entry.id);if(Construction.Active!=null){Construction.Active.ReceivePlans(view);mirrors.Update(new StationView{world=view.world,boxes=view.boxes,bases=new FloorPlan[0]});}else mirrors.Update(view);});
+                    stream.Receive(f[0],bytes=>{StationView next;
+                        try{next=StationView.Unpack(bytes);}catch(InvalidDataException e){Debug.LogWarning("Dive Link skipped invalid station snapshot: "+e.Message);return;}
+                        catch(EndOfStreamException e){Debug.LogWarning("Dive Link skipped incomplete station snapshot: "+e.Message);return;}
+                        if(view!=null&&next.world!=view.world)command=".";view=next;remoteImported.Clear();foreach(var entry in view.items)remoteImported.Add(entry.id);if(Construction.Active!=null){Construction.Active.ReceivePlans(view);mirrors.Update(new StationView{world=view.world,boxes=view.boxes,bases=new FloorPlan[0]});}else mirrors.Update(view);});
                     if(command!="."&&f[1].StartsWith(command.Split(',')[0]+",",StringComparison.Ordinal)){
                         bool crafting=command.IndexOf(",craft:",StringComparison.Ordinal)>=0;
                         status=crafting?(f[1].EndsWith(",ok")?"Изготовлено. Результат в шкафу.":"Проверьте питание изготовителя и материалы в шкафу."):f[1].EndsWith(",ok")?"Перенос записан.":"Предмет уже перемещён или шкаф недоступен.";

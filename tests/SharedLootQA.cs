@@ -109,14 +109,134 @@ public partial class PairQA {
         yield return FishMotionTrip();
         Signal(role+"-pass");
     }
+    IEnumerator PlaceNativeRoom(TechType kind,Base target=null){
+        var slots=Inventory.main.quickSlots;
+        var tools=Inventory.main.container.GetItems(TechType.Builder);
+        if(tools==null || tools.Count==0){
+            var asset=CraftData.GetPrefabForTechTypeAsync(TechType.Builder,false);yield return asset;
+            var pickup=CraftData.InstantiateFromPrefab(asset.GetResult(),TechType.Builder,true).GetComponent<Pickupable>();
+            pickup.Pickup(false);Inventory.main.container.AddItem(pickup);tools=Inventory.main.container.GetItems(TechType.Builder);
+        }
+        slots.DeselectImmediate();slots.Bind(0,tools.First());slots.SelectImmediate(0);
+        yield return new WaitForSecondsRealtime(.6f);
+        // An offscreen client has no focused menu. Start the same preview selected by the build menu.
+        var buildAsset=CraftData.GetPrefabForTechTypeAsync(kind,true);yield return buildAsset;
+        AccessTools.Method(typeof(Builder),"Begin").Invoke(null,new object[]{kind,buildAsset.GetResult()});
+        bool placed=false;
+        for(int attempt=0;attempt<64 && !placed;attempt++){
+            Vector3 eye,aim;
+            if(target){
+                var cell=target.GetComponentsInChildren<BaseDeconstructable>().First().transform;
+                var direction=Quaternion.AngleAxis(90*(attempt%4),Vector3.up)*target.transform.forward;
+                aim=cell.position+Vector3.up*(attempt/16);
+                eye=aim+direction*(4+attempt/4%4);
+            }else{
+                var top=site+new Vector3((attempt%4-1)*6,4,(attempt/4-2)*5);
+                RaycastHit ground;
+                if(!Physics.Raycast(top,Vector3.down,out ground,55,Physics.DefaultRaycastLayers,QueryTriggerInteraction.Ignore))continue;
+                eye=ground.point+Vector3.up*(5+attempt%3*2)+Vector3.back*3;
+                aim=ground.point+Vector3.up*2;
+                if(attempt>=32){eye=ground.point+Vector3.up*14;aim=eye+Vector3.forward*8;}
+            }
+            Player.main.SetPosition(eye);
+            for(int frame=0;frame<10 && !placed;frame++){
+                MainCameraControl.main.LookAt(aim);
+                Builder.Update();
+                var preview=Builder.GetGhostModel();
+                if(Builder.canPlace && (!target || (preview && preview.GetComponent<BaseGhost>().TargetBase==target)))placed=Builder.TryPlace();
+                yield return null;
+            }
+        }
+        if(!placed)throw new Exception("Native builder rejected "+Builder.GetGhostModel()+" / "+Inventory.main.GetHeldTool()+" / "+kind+" at "+Player.main.transform.position);
+        Builder.End();
+        var shell=FindObjectsOfType<ConstructableBase>().FirstOrDefault(c=>c.techType==kind && !c.constructed);
+        if(!shell)throw new Exception("No placed construction shell for "+kind);
+        float end=Time.realtimeSinceStartup+12;
+        while(shell && !shell.constructed && Time.realtimeSinceStartup<end){shell.Construct();yield return null;}
+        if(shell && !shell.constructed)throw new Exception("Native construction stopped at "+shell.constructedAmount);
+    }
+    Base[] LocalHabitats(){
+        return FindObjectsOfType<Base>().Where(b=>!b.isGhost && Vector3.Distance(b.transform.position,site)<70).ToArray();
+    }
+    static void VerifySpareGridCapacity(Base original){
+        var cells=original.cells;var faces=original.faces;var links=original.links;var glass=original.isGlass;
+        var id=CargoStore.Id("padded-corridor");
+        var expected=FloorPlan.Read(original,id);
+        try{
+            // The game keeps excess capacity when the footprint shrinks.
+            Array.Resize(ref original.cells,cells.Length*2);Array.Resize(ref original.faces,faces.Length*2);
+            Array.Resize(ref original.links,links.Length*2);Array.Resize(ref original.isGlass,glass.Length*2);
+            var plan=FloorPlan.Read(original,id);
+            var view=new StationView{world=id,boxes=new BoxView[0],items=new ItemView[0],bases=new[]{plan}};
+            var decoded=StationView.Unpack(view.Pack()).bases.Single();
+            if(!decoded.cells.SequenceEqual(expected.cells) || !decoded.faces.SequenceEqual(expected.faces) ||
+                !decoded.links.SequenceEqual(expected.links) || !decoded.glass.SequenceEqual(expected.glass))
+                throw new Exception("Spare grid capacity changed the replicated corridor");
+        }finally{original.cells=cells;original.faces=faces;original.links=links;original.isGlass=glass;}
+    }
+    IEnumerator BuilderRoundTrip(){
+        yield return AwaitLoot(()=>Has("host-ready") && Has("guest-ready"),"both clients",120);
+        ReturnToWater(site+Vector3.up*4+Vector3.right*(role=="host"?7:0));
+        MainCameraControl.main.LookAt(Player.main.transform.position+Vector3.forward*5);
+        yield return new WaitForSecondsRealtime(2);
+        if(role=="guest")yield return PlaceNativeRoom(TechType.BaseCorridorI);
+        yield return AwaitLoot(()=>LocalHabitats().Length==1,"guest corridor on "+role,30);
+        var original=LocalHabitats()[0];
+        VerifySpareGridCapacity(original);
+        yield return AwaitLoot(()=>original.GetComponentsInChildren<BaseDeconstructable>().Length>0,"visible native corridor geometry");
+        Signal(role+"-saw-corridor");
+        yield return AwaitLoot(()=>Has("host-saw-corridor") && Has("guest-saw-corridor"),"both see corridor",75);
+        bool extend=Environment.GetEnvironmentVariable("DIVELINK_QA_EXTEND")=="1";
+        if(extend){
+            if(role=="guest")yield return PlaceNativeRoom(TechType.BaseCorridorI,original);
+            yield return AwaitLoot(()=>original && original.GetComponentsInChildren<BaseDeconstructable>().Length==2,"two connected corridors on "+role,60);
+            VerifySpareGridCapacity(original);
+            Signal(role+"-saw-extension");
+            yield return AwaitLoot(()=>Has("host-saw-extension") && Has("guest-saw-extension"),"both see extension",75);
+        }
+        for(int remaining=extend?2:1;remaining>0;remaining--){
+            if(role=="host"){
+                original.GetComponentsInChildren<BaseDeconstructable>().First().Deconstruct();
+                yield return null;
+                var shell=FindObjectsOfType<ConstructableBase>().First(c=>c.techType==TechType.BaseCorridorI);
+                float until=Time.realtimeSinceStartup+12;
+                while(shell && Time.realtimeSinceStartup<until){
+                    var reason=new TaskResult<string>();var allowed=new TaskResult<bool>();
+                    yield return shell.DeconstructAsync(allowed,reason);
+                    yield return null;
+                }
+                if(shell)throw new Exception("Native deconstruction stopped at "+shell.constructedAmount);
+            }
+            if(remaining>1){
+                yield return AwaitLoot(()=>original && original.GetComponentsInChildren<BaseDeconstructable>().Length==1,"one section left on "+role,30);
+                Signal(role+"-saw-shorter");
+                yield return AwaitLoot(()=>Has("host-saw-shorter") && Has("guest-saw-shorter"),"both see shorter base",60);
+            }
+        }
+        yield return AwaitLoot(()=>!original && LocalHabitats().Length==0,"old corridor gone on "+role,30);
+        Signal(role+"-old-gone");
+        yield return AwaitLoot(()=>Has("host-old-gone") && Has("guest-old-gone"),"both observed removal");
+        if(role=="host")yield return PlaceNativeRoom(TechType.BaseCorridorGlassI);
+        yield return AwaitLoot(()=>LocalHabitats().Length==1 && LocalHabitats()[0].GetComponentsInChildren<BaseDeconstructable>().Any(d=>(TechType)AccessTools.Field(typeof(BaseDeconstructable),"recipe").GetValue(d)==TechType.BaseCorridorGlassI),"replacement glass corridor on "+role,30);
+        yield return new WaitForSecondsRealtime(3);
+        if(LocalHabitats().Length!=1 || original)throw new Exception("Stale replacement geometry");
+        Signal(role+"-pass");
+    }
     IEnumerator SchoolTrip(){
         yield return AwaitLoot(()=>Has("host-ready") && Has("guest-ready"),"two players",120);
         yield return EquipDiveTank();
         var center=site+Vector3.up;
         ReturnToWater(center+Vector3.back*2);
         var asset=CraftData.GetPrefabForTechTypeAsync(TechType.ArcticPeeper,false);yield return asset;
+        bool hostOnly=Environment.GetEnvironmentVariable("DIVELINK_QA_HOST_SCHOOL")=="1";
+        if(hostOnly && role=="host"){
+            var natural=FindObjectsOfType<Creature>().Where(c=>c && c.GetComponent<Pickupable>() && Vector3.Distance(c.transform.position,center)<30)
+                .Select(c=>c.GetComponent<PrefabIdentifier>()).Where(uid=>uid && !string.IsNullOrEmpty(uid.Id)).Select(uid=>uid.Id).Distinct().ToArray();
+            if(natural.Length==0)throw new Exception("No native fish loaded at observation site");
+            File.WriteAllLines(Path.Combine(signals,"natural-school-ids"),natural);
+        }
         var school=new Dictionary<string,Creature>();
-        for(int i=0;i<20;i++){
+        for(int i=0;i<(role=="guest" && Environment.GetEnvironmentVariable("DIVELINK_QA_HOST_SCHOOL")=="1"?0:20);i++){
             var pos=center+new Vector3((i%5-2)*.55f,(i/5-1.5f)*.45f,1);
             var c=Instantiate(asset.GetResult(),pos,Quaternion.identity).GetComponent<Creature>();
             var uid=c.GetComponent<PrefabIdentifier>();
@@ -137,6 +257,12 @@ public partial class PairQA {
                 trace.Add(string.Format(System.Globalization.CultureInfo.InvariantCulture,"{0},{1},{2:F3},{3:F3},{4:F3}",ticks,pair.Key,v.x,v.y,v.z));
             }
             yield return new WaitForSecondsRealtime(.06f);
+        }
+        if(hostOnly && role=="guest"){
+            var natural=File.ReadAllLines(Path.Combine(signals,"natural-school-ids"));
+            int visible=natural.Count(raw=>matches.ContainsKey(raw) && matches[raw] && matches[raw].GetComponentsInChildren<Renderer>().Any(r=>r.enabled && !r.forceRenderingOff));
+            File.WriteAllText(Path.Combine(signals,"guest-natural-observed"),visible+" / "+natural.Length);
+            if(visible==0)throw new Exception("Guest never saw native host animals");
         }
         File.WriteAllLines(Path.Combine(signals,role+"-school.csv"),trace.ToArray());
         if(role=="host"){

@@ -138,6 +138,7 @@ public partial class PairQA:BaseUnityPlugin
         Signal(role+"-world");
         while(Fleet.Active==null||Construction.Active==null||Construction.Active.World==null)yield return null;
         Signal(role+"-ready");
+        if(Environment.GetEnvironmentVariable("DIVELINK_QA_NATIVE_BUILD")=="1"){yield return BuilderRoundTrip();yield break;}
         if(manualPlay){
             var link=(DiveLink)AccessTools.Field(typeof(Fleet),"link").GetValue(Fleet.Active);
             var side=role=="host"?-1f:1f;
