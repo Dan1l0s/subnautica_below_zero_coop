@@ -45,7 +45,10 @@ namespace BelowZeroDive
             if(cursor!=n)return;
             byte[] result=buffer.ToArray();
             if(CargoStore.Id(Convert.ToBase64String(result))!=rx){rx="";cursor=0;return;}
-            if(complete!=rx){apply(result);complete=rx;}
+            if(complete!=rx){
+                try{apply(result);complete=rx;}
+                catch{rx="";cursor=0;throw;}
+            }
         }
     }
 }

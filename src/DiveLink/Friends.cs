@@ -62,9 +62,11 @@ namespace BelowZeroDive
             var fields=Backpack().OrderBy(p=>p.Key).Select(p=>p.Key+"="+NativeParcel.Preview(p.Value));
             inventoryBytes=Encoding.ASCII.GetBytes("-"+string.Join(",",fields.ToArray()));
         }
-        public string FriendOut(){return inventoryStream.Request+"^"+inventoryStream.Serve(inventoryAck,()=>inventoryBytes)+"^"+wanted;}
+        public string FriendOut(){return inventoryStream.Request+"^"+inventoryStream.Serve(inventoryAck,()=>inventoryBytes)+"^"+wanted+"^"+(store==null && Fleet.Active!=null?Fleet.Active.Arrival():"-")+"^"+BagOut();}
         public void FriendIn(string data){
-            var fields=data.Split('^');if(fields.Length!=3)return;
+            var fields=data.Split('^');if(fields.Length!=6)return;
+            try{BagIn(fields[4],fields[5]);}catch(IOException problem){status=problem.Message;}
+            if(store!=null && link.RemoteAlive)((DivePlugin)driver).RecordArrival(link.PeerProfile,fields[3]);
             inventoryAck=fields[0];
             inventoryStream.Receive(fields[1],bytes=>{
                 var text=Encoding.ASCII.GetString(bytes);

@@ -16,7 +16,7 @@ namespace BelowZeroDive
     {
         static int port = 28546;
         public static int Port {get{return port;}}
-        const byte ProtocolVersion = 6;
+        const byte ProtocolVersion = 7;
         public bool LocalAlive=true;
         public bool RemoteAlive {get;private set;}
         const int PacketSize = 62;

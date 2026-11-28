@@ -34,6 +34,32 @@ namespace BelowZeroDive
             var facing=Quaternion.Inverse(room.transform.rotation)*player.transform.rotation;
             return cab+"|"+part+"|"+LocalPoint(point)+":"+F(facing.x)+":"+F(facing.y)+":"+F(facing.z)+":"+F(facing.w);
         }
+        internal string Arrival(){
+            if(!Player.main || !Player.main.IsAlive() || Player.main.cinematicModeActive || recoveryPath==null || pendingSeat!=null && pendingSeat!="-")return "-";
+            return Pose(Player.main.transform)+";"+(lastSeat??"-");
+        }
+        internal static bool ValidArrival(string state){
+            if(string.IsNullOrEmpty(state)||state.Length>400)return false;
+            var parts=state.Split(';');Vector3 p;Quaternion q;
+            if(parts.Length!=2||!ReadPose(parts[0],out p,out q))return false;
+            if(parts[1]=="-")return true;
+            var seat=parts[1].Split('|');
+            return seat.Length==3 && CargoStore.Identifier(seat[0]) && CargoStore.Identifier(seat[1]) && ReadPose(seat[2],out p,out q);
+        }
+        void RestoreArrival(){
+            var file=Path.Combine(BepInEx.Paths.ConfigPath,"DiveLink",SaveLoadManager.main.GetCurrentSlot(),"arrival");
+            if(!File.Exists(file))return;
+            var text=File.ReadAllText(file);string[] lines=text.Split('\n');
+            if(lines.Length!=2 || lines[0]!=world || !ValidArrival(lines[1]))return;
+            var receipt="DiveLink.Arrival."+CargoStore.Id(text);
+            var goals=Story.StoryGoalManager.main.completedGoals;if(goals.Contains(receipt))return;
+            var parts=lines[1].Split(';');Vector3 p;Quaternion q;
+            if(!ReadPose(parts[0],out p,out q))return;
+            if(Player.main.currentInterior!=null)Player.main.ExitCurrentInterior();
+            Player.main.SetPosition(p);Player.main.transform.rotation=q;
+            lastSeat=pendingSeat=parts[1];ReplaceRecord(Path.Combine(recoveryPath,"berth"),lastSeat);
+            goals.Add(receipt);
+        }
         static bool SamePose(string previous,string current){
             if(previous==current)return true;
             Vector3 p,q;Quaternion a,b;
@@ -56,6 +82,7 @@ namespace BelowZeroDive
                     var file=Path.Combine(recoveryPath,"berth");
                     lastSeat=File.Exists(file)?File.ReadAllText(file):"-";
                     pendingSeat=lastSeat;
+                    if(!host)RestoreArrival();
                 }
                 if(!host && !link.Visible){
                     if(wasConnected)pendingSeat=lastSeat;

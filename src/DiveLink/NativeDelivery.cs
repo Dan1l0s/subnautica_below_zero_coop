@@ -84,7 +84,10 @@ namespace BelowZeroDive
                 var task=CraftData.GetPrefabForTechTypeAsync(tech,false);yield return task;
                 if(!Ready()||view==null||view.world!=world||StoryGoalManager.main.completedGoals.Contains(receipt)||!Inventory.main.container.HasRoomFor(tech))yield break;
                 var prefab=task.GetResult();if(prefab==null)yield break;
-                var go=CraftData.InstantiateFromPrefab(prefab,tech,true);if(go==null)yield break;
+                // A root-level active mineral registers itself with the world streamer on its first frame.
+                // The streamer can then destroy the backpack item while unloading or saving the original cell.
+                var go=Utils.SpawnFromPrefab(prefab,Inventory.main.container.tr);if(go==null)yield break;
+                go.SetActive(false);
                 bool added=false;
                 try{
                     var p=go.GetComponent<Pickupable>();var ident=go.GetComponent<UniqueIdentifier>();

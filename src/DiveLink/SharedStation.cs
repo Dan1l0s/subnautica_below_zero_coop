@@ -18,6 +18,7 @@ namespace BelowZeroDive
         readonly SnapshotStream stream=new SnapshotStream();
         readonly StationMirrors mirrors;
         readonly string player;
+        readonly HashSet<string> remoteImported=new HashSet<string>();
         readonly Dictionary<string,BoxView> savedBoxes=new Dictionary<string,BoxView>();
         readonly Dictionary<string,StorageContainer> local=new Dictionary<string,StorageContainer>();
         readonly Dictionary<string,BoxView> nearby=new Dictionary<string,BoxView>();
@@ -36,6 +37,7 @@ namespace BelowZeroDive
                 File.WriteAllText(temp,Guid.NewGuid().ToString("N"));try{File.Move(temp,profile);}finally{if(File.Exists(temp))File.Delete(temp);}
             }
             player=File.ReadAllText(profile);ConfigureFriends(root);
+            if(!host)FindBag(root,SaveLoadManager.main.GetCurrentSlot());
             if(!CargoStore.Identifier(player)||string.IsNullOrEmpty(slot)||slot!=Path.GetFileName(slot))throw new IOException("Некорректный профиль или слот.");
             escrow=new GuestEscrow(Path.Combine(root,slot,"offers-v1"));
             mirrors=new StationMirrors(runner);
@@ -62,11 +64,12 @@ namespace BelowZeroDive
         static string Box(string id){return "B"+id;}
         public string WorldId {get{return store!=null?store.World:(view==null?null:view.world);}}
         public void Update(){
+            if(BagPending){try{BeginResume();}catch(Exception e){Fail(e);}return;}
             Interaction();
             if(fault||Time.realtimeSinceStartup<scanAt||Inventory.main==null)return;
             scanAt=Time.realtimeSinceStartup+2f;
             try{
-                Deliver();PublishBackpack();UpdateLoose();
+                Deliver();PublishBackpack();CaptureBag();UpdateLoose();
                 if(store!=null)Scan();
                 else {
                     Clean(Inventory.main.container,false,"",0);
@@ -78,7 +81,7 @@ namespace BelowZeroDive
             }catch(Exception e){Fail(e);}
         }
         void Fail(Exception e){fault=true;status="Склад приостановлен: "+e.Message;Debug.LogError("Dive Link storage: "+e);}
-        public bool Imported(Pickupable p){if(p==null)return false;string id=Identity(p);return id!=null && (escrow.Offers.ContainsKey(id)||(store!=null&&store.Find(id)!=null));}
+        public bool Imported(Pickupable p){if(p==null)return false;string id=Identity(p);return id!=null && (escrow.Offers.ContainsKey(id)||(store!=null&&store.Find(id)!=null)||remoteImported.Contains(id));}
         void Clean(ItemsContainer container,bool import,string box,int capacity){
             if(container==null)return;
             foreach(var type in container.GetItemTypes().ToArray()){
@@ -87,7 +90,7 @@ namespace BelowZeroDive
                 if(entries==null)continue;
                 foreach(var item in entries.ToArray()){
                     var p=item.item;string id=p==null?null:Identity(p);if(id==null)continue;
-                    if(!escrow.Offers.ContainsKey(id) && (store==null || store.Find(id)==null)){
+                    if(!Imported(p)){
                         if(!import||Count(Box(box))>=capacity)continue;
                         string state=EquipmentState.Capture(p);if(!ItemData.Valid(state)||!store.Move(id,state,"-",Box(box),0))continue;
                     }
@@ -147,7 +150,7 @@ namespace BelowZeroDive
                 var p=FloorPlan.Read(b,id);if(p!=null){plans.Add(p);utilities.Add(HabitatState.Read(id,b));}
             }
             view=new StationView{world=store.World,utilities=utilities.ToArray(),removed=Construction.Active==null?null:Construction.Active.RemovedIds(),boxes=shared.OrderBy(b=>b.id).ToArray(),bases=plans.OrderBy(b=>b.id).ToArray(),
-                items=store.Items.Where(i=>i.Owner[0]!='C').OrderBy(i=>i.Id).Select(i=>new ItemView{id=i.Id,kind=i.Kind,version=i.Version,owner=i.Owner}).ToArray()};
+                items=store.Items.OrderBy(i=>i.Id).Select(i=>new ItemView{id=i.Id,kind=i.Kind,version=i.Version,owner=i.Owner}).ToArray()};
             packed=view.Pack();
         }
         public string Outgoing(){
@@ -170,7 +173,7 @@ namespace BelowZeroDive
                     if(f[2]!=".")Process(peer,f[2],new Vector3(link.Remote.X,link.Remote.Y,link.Remote.Z));
                 }else if(f.Length==3){
                     commandAck=f[2];
-                    stream.Receive(f[0],bytes=>{var next=StationView.Unpack(bytes);if(view!=null&&next.world!=view.world)command=".";view=next;if(Construction.Active!=null){Construction.Active.ReceivePlans(view);mirrors.Update(new StationView{world=view.world,boxes=view.boxes,bases=new FloorPlan[0]});}else mirrors.Update(view);});
+                    stream.Receive(f[0],bytes=>{var next=StationView.Unpack(bytes);if(view!=null&&next.world!=view.world)command=".";view=next;remoteImported.Clear();foreach(var entry in view.items)remoteImported.Add(entry.id);if(Construction.Active!=null){Construction.Active.ReceivePlans(view);mirrors.Update(new StationView{world=view.world,boxes=view.boxes,bases=new FloorPlan[0]});}else mirrors.Update(view);});
                     if(command!="."&&f[1].StartsWith(command.Split(',')[0]+",",StringComparison.Ordinal)){
                         bool crafting=command.IndexOf(",craft:",StringComparison.Ordinal)>=0;
                         status=crafting?(f[1].EndsWith(",ok")?"Изготовлено. Результат в шкафу.":"Проверьте питание изготовителя и материалы в шкафу."):f[1].EndsWith(",ok")?"Перенос записан.":"Предмет уже перемещён или шкаф недоступен.";

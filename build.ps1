@@ -40,8 +40,9 @@ if(!$TestsOnly){
     $forms=@('/target:winexe','/r:System.IO.Compression.dll','/r:System.Windows.Forms.dll','/r:System.Drawing.dll')
     $launcher=Join-Path $buildRoot 'Launcher.exe'
     $shared=(Resolve-Path src/Launcher/Files.cs).Path
-    Compile ($forms+@("/resource:$archive,payload","/out:$launcher",$shared,(Resolve-Path src/Launcher/Launcher.cs).Path))
-    $setup=Join-Path (Resolve-Path artifacts) 'DiveLink-Setup-0.13.exe'
+    $guestFiles=@('GuestSave','GuestInstall','GuestVault')|ForEach-Object {(Resolve-Path "src/DiveLink/$_.cs").Path}
+    Compile ($forms+@("/resource:$archive,payload","/out:$launcher",$shared,(Resolve-Path src/Launcher/Launcher.cs).Path)+$guestFiles)
+    $setup=Join-Path (Resolve-Path artifacts) 'DiveLink-Setup-0.14.exe'
     Compile ($forms+@("/resource:$launcher,launcher","/out:$setup",$shared,(Resolve-Path src/Launcher/Setup.cs).Path))
 }
 if($CompileTests -or $TestsOnly){
@@ -50,6 +51,8 @@ if($CompileTests -or $TestsOnly){
     Compile (@('/noconfig','/nostdlib','/target:library',"/out:$buildRoot/GameQA.dll","/r:$plugin")+$gameRefs+@((Resolve-Path tests/GameQA.cs).Path,(Resolve-Path tests/CatalogQA.cs).Path))
     Compile (@('/noconfig','/nostdlib','/target:library',"/out:$buildRoot/PairQA.dll","/r:$plugin")+$gameRefs+@((Resolve-Path tests/PairQA.cs).Path,(Resolve-Path tests/SoakQA.cs).Path,(Resolve-Path tests/RecoveryQA.cs).Path,(Resolve-Path tests/BaseCrashQA.cs).Path,(Resolve-Path tests/LinkNoise.cs).Path,(Resolve-Path tests/JourneyQA.cs).Path,(Resolve-Path tests/PartnerFilmQA.cs).Path,(Resolve-Path tests/HandlingQA.cs).Path,(Resolve-Path tests/LandQA.cs).Path,(Resolve-Path tests/SurvivalQA.cs).Path,(Resolve-Path tests/ArchitectQA.cs).Path))
     Compile @("/out:$buildRoot/NetCheck.exe",(Resolve-Path src/DiveLink/DiveLink.cs).Path,(Resolve-Path tests/NetCheck.cs).Path)
+    $vaultSources=@('GuestSave','GuestInstall','GuestVault')|ForEach-Object {(Resolve-Path "src/DiveLink/$_.cs").Path}
+    Compile (@("/out:$buildRoot/VaultCheck.exe",(Resolve-Path tests/VaultCheck.cs).Path)+$vaultSources)
     $ledger=@('CargoStore','ItemData','SnapshotStream','GuestEscrow','HarvestLedger')|ForEach-Object {(Resolve-Path "src/DiveLink/$_.cs").Path}
     Compile (@("/out:$buildRoot/Tests.exe",(Resolve-Path tests/Tests.cs).Path)+$ledger)
 }

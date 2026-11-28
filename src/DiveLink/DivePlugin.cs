@@ -6,8 +6,8 @@ using UnityEngine;
 
 namespace BelowZeroDive
 {
-    [BepInPlugin("local.belowzero.divelink", "Dive Link", "0.13.0")]
-    public sealed class DivePlugin : BaseUnityPlugin
+    [BepInPlugin("local.belowzero.divelink", "Dive Link", "0.14.0")]
+    public sealed partial class DivePlugin : BaseUnityPlugin
     {
         DiveLink link;
         DiverBody body;
@@ -19,16 +19,29 @@ namespace BelowZeroDive
             string file=System.IO.Path.Combine(BepInEx.Paths.ConfigPath,"DiveLinkLaunch.txt");
             if(System.IO.File.Exists(file)){ launch=System.IO.File.ReadAllLines(file); System.IO.File.Delete(file); }
             Logger.LogInfo("Dive Link ready. Press F6 in a loaded world."); }
+        System.Collections.IEnumerator Start(){
+            if(launch==null || launch.Length!=4 || launch[0]!="join" || !System.Text.RegularExpressions.Regex.IsMatch(launch[3],@"\Aslot[0-9]{4,8}\z"))yield break;
+            uGUI_MainMenu mainMenu=null;
+            while(!Player.main && (!(mainMenu=FindObjectOfType<uGUI_MainMenu>())||!SaveLoadManager.main||PlatformUtils.main==null))yield return null;
+            if(Player.main)yield break;
+            yield return SaveLoadManager.main.LoadSlotsAsync();
+            var info=SaveLoadManager.main.GetGameInfo(launch[3]);
+            if(info==null||Player.main||SaveLoadManager.main.isLoading)yield break;
+            var loader=(System.Collections.IEnumerator)HarmonyLib.AccessTools.Method(typeof(uGUI_MainMenu),"LoadGameAsync").Invoke(mainMenu,
+                new object[]{launch[3],info.session,info.changeSet,info.gameModePresetId,info.gameOptions,info.storyVersion});
+            yield return loader;
+        }
         void AlignCabinView(Camera camera){if(Fleet.Active!=null && camera==MainCamera.camera)Fleet.Active.AlignPilot();}
         void FixedUpdate(){if(Fleet.Active!=null)Fleet.Active.AlignPilot();}
         void LateUpdate(){if(Wildlife.Active!=null)Wildlife.Active.Worm.Tick();if(body!=null)body.Tick();if(Fleet.Active!=null)Fleet.Active.FollowFloor();}
         void Update()
         {
+            ReportVault();
             bool inWorld = Player.main != null;
             if (!inWorld && wasInWorld) { StopLink(); menu = false; }
             if (!inWorld) automatic=false;
             wasInWorld = inWorld;
-            if (inWorld && !automatic && launch!=null && launch.Length==3 && SaveLoadManager.main!=null &&
+            if (inWorld && !automatic && launch!=null && launch.Length>=3 && SaveLoadManager.main!=null &&
                 !SaveLoadManager.main.isLoading && !WaitScreen.IsWaiting && LargeWorldStreamer.main && LargeWorldStreamer.main.IsReady() && !string.IsNullOrEmpty(SaveLoadManager.main.GetCurrentSlot()))
             {
                 automatic=true; address=launch[1];code=launch[2];hostCode=launch[0]=="host"?code:null;
@@ -48,7 +61,7 @@ namespace BelowZeroDive
             catch (SocketException e) { error = e.Message; menu = true; }
         }
 
-        void StopLink() {if(body!=null){body.Dispose();body=null;}if(Wildlife.Active!=null)Wildlife.Active.Worm.Clear();Wildlife.Active=null;Expedition.Active=null;if(Construction.Active!=null){Construction.Active.Dispose();Construction.Active=null;}if(Fleet.Active!=null){Fleet.Active.Dispose();Fleet.Active=null;} if(SharedStation.Active!=null){SharedStation.Active.Dispose();SharedStation.Active=null;} Harvest.Active=null; if (link != null) link.Dispose(); link = null; }
+        void StopLink() {UnwatchBag();lastArrival=null;nextArrival=0;if(guestBackup!=null){StopCoroutine(guestBackup);guestBackup=null;}if(vault!=null){vault.Dispose();vault=null;}vaultNotice="";if(body!=null){body.Dispose();body=null;}if(Wildlife.Active!=null)Wildlife.Active.Worm.Clear();Wildlife.Active=null;Expedition.Active=null;if(Construction.Active!=null){Construction.Active.Dispose();Construction.Active=null;}if(Fleet.Active!=null){Fleet.Active.Dispose();Fleet.Active=null;} if(SharedStation.Active!=null){SharedStation.Active.Dispose();SharedStation.Active=null;} Harvest.Active=null; if (link != null) link.Dispose(); link = null; }
         void OnDestroy() { Camera.onPreCull-=AlignCabinView;StopLink(); }
         void OnGUI()
         {
@@ -66,7 +79,7 @@ namespace BelowZeroDive
             bool paused=IngameMenu.main!=null && IngameMenu.main.selected;
             if(!menu && !paused)return;
             GUILayout.BeginArea(new Rect(15, 60, 380, 295), GUI.skin.box);
-            GUILayout.Label("Dive Link 0.13");
+            GUILayout.Label("Dive Link 0.14");
             if (link == null)
             {
                 if (GUILayout.Button("Создать сессию")) StartLink(true);
@@ -87,6 +100,7 @@ namespace BelowZeroDive
                 }
                 if (GUILayout.Button("Отключиться")) StopLink();
             }
+            if(vaultNotice.Length>0)GUILayout.Label(vaultNotice);
             if (error.Length > 0) GUILayout.Label(error);
             GUILayout.EndArea();
         }
@@ -134,6 +148,7 @@ namespace BelowZeroDive
                     return state.Length+pose.Length+1<=DiveLink.MaxPayload?state+"#"+pose:state;
                 };
                 link.Incoming=data=>{var f=data.Split('#');if(f.Length>=5 && f.Length<=8){harvestIn(f[0]);station.Incoming(f[1]);station.FriendIn(f[2]);fleet.In(f[3]);builds.In(f[4]);if(f.Length>=6)expedition.In(f[5]);if(f.Length>=7)wildlife.Receive(f[6]);if(f.Length==8)body.Read(link.RemoteAlive?f[7]:"dead",link.Remote);}};
+                StartVault(host,slot,station);
                 hosting = host;
                 error = "";
             }
