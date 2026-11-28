@@ -28,10 +28,16 @@ namespace BelowZeroDive
         internal Expedition(bool host,DiveLink link,string slot){
             this.host=host;this.link=link;this.slot=slot;
         }
+        internal void Tick(){
+            var manager=SaveLoadManager.main;
+            if(manager && !manager.isLoading && !WaitScreen.IsWaiting && SharedStation.Active!=null)
+                Bind(SharedStation.Active.WorldId);
+        }
         void Bind(string id){
             if(world==id)return;
             world=null;discoveries.Clear();payload=null;ack=",0";stream=new SnapshotStream();
-            if(!CargoStore.Identifier(id) || Story.StoryGoalManager.main==null)return;
+            if(!CargoStore.Identifier(id) || !SaveLoadManager.main || SaveLoadManager.main.isLoading || WaitScreen.IsWaiting ||
+                !Story.StoryGoalManager.main || Story.StoryGoalManager.main.completedGoals==null)return;
             IndexStoryFlags(Story.StoryGoalManager.main);
             record=Path.Combine(BepInEx.Paths.ConfigPath,"DiveLink",slot,"expedition",id,host?"host.tech":"guest.tech");
             if(File.Exists(record))foreach(string n in Decode(File.ReadAllText(record)))discoveries.Add(n);

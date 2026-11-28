@@ -33,6 +33,7 @@ namespace BelowZeroDive
                 if(link==null)menu=true;
             }
             if(inWorld && Harvest.Active!=null)Harvest.Active.Update();
+            if(inWorld && Expedition.Active!=null)Expedition.Active.Tick();
             if(inWorld && SharedStation.Active!=null){SharedStation.Active.Update();if(Construction.Active!=null)Construction.Active.Tick(SharedStation.Active.WorldId);if(Fleet.Active!=null)Fleet.Active.Update(SharedStation.Active.WorldId);}
             if(link!=null && link.Denied!=null){error=link.Denied;StopLink();menu=true;}
             if (inWorld && Input.GetKeyDown(KeyCode.F6)) menu = !menu;
