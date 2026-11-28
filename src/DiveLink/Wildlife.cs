@@ -7,7 +7,7 @@ using UnityEngine;
 
 namespace BelowZeroDive
 {
-    // World creatures with a common native ID can use the host simulation while both cells are loaded.
+    // Independent slots assign different IDs to their native wildlife. Bind each free animal to at most one host encounter.
     internal sealed class Wildlife
     {
         internal static Wildlife Active;
@@ -15,6 +15,9 @@ namespace BelowZeroDive
         readonly DiveLink link;
         readonly HashSet<Creature> loaded=new HashSet<Creature>();
         readonly Dictionary<Creature,float> samples=new Dictionary<Creature,float>();
+        readonly Dictionary<string,Creature> encounters=new Dictionary<string,Creature>(StringComparer.Ordinal);
+        readonly Dictionary<Creature,string> hostIds=new Dictionary<Creature,string>();
+        float nextCleanup;
         readonly List<Creature> nearby=new List<Creature>();
         float nextScan;
         int cursor;
@@ -33,10 +36,10 @@ namespace BelowZeroDive
         }
         void ApplyDeath(string notice){
             if(notice==".")return;
-            var fields=notice.Split(',');Guid id;UniqueIdentifier uid;int cause;
+            var fields=notice.Split(',');Guid id;int cause;Creature creature;
             if(fields.Length!=3 || !Guid.TryParseExact(fields[0],"D",out id) || !int.TryParse(fields[2],out cause) ||
-                !Enum.IsDefined(typeof(DamageType),cause) || !UniqueIdentifier.TryGetIdentifier(fields[0],out uid))return;
-            var prefab=uid as PrefabIdentifier;if(!prefab || prefab.ClassId!=fields[1] || !prefab.GetComponent<Creature>())return;
+                !Enum.IsDefined(typeof(DamageType),cause) || !encounters.TryGetValue(fields[0],out creature) || !creature)return;
+            var prefab=creature.GetComponent<PrefabIdentifier>();if(!prefab || prefab.ClassId!=fields[1])return;
             var health=prefab.GetComponent<LiveMixin>();if(health && health.IsAlive())health.Kill((DamageType)cause);
         }
         string replied=".";
@@ -53,8 +56,8 @@ namespace BelowZeroDive
             var creature=health.GetComponent<Creature>();if(!creature || Simulate(creature))return true;
             var knife=Inventory.main.GetHeldTool() as Knife;
             if(!knife || kind!=knife.damageType || Math.Abs(knife.damage-amount)>.01f)return true;
-            var uid=creature.GetComponent<PrefabIdentifier>();
-            if(uid && hits.Count<8)hits.Enqueue(Guid.NewGuid().ToString("N")+","+uid.Id+","+((int)knife.pickupable.GetTechType()));
+            string id;
+            if(hostIds.TryGetValue(creature,out id) && hits.Count<8)hits.Enqueue(Guid.NewGuid().ToString("N")+","+id+","+((int)knife.pickupable.GetTechType()));
             return false;
         }
         void ReceiveHit(string request){
@@ -86,11 +89,56 @@ namespace BelowZeroDive
         static readonly CultureInfo culture=CultureInfo.InvariantCulture;
         internal Wildlife(bool host,DiveLink link,MonoBehaviour runner){this.host=host;this.link=link;
             if(host)runner.StartCoroutine(LoadKnives());
-            if(host)foreach(var c in UnityEngine.Object.FindObjectsOfType<Creature>())Observe(c,true);
+            foreach(var c in UnityEngine.Object.FindObjectsOfType<Creature>())Observe(c,true);
         }
         internal void Observe(Creature c,bool enabled){
-            if(enabled && host)loaded.Add(c);
-            if(!enabled){loaded.Remove(c);samples.Remove(c);}
+            if(enabled)loaded.Add(c);
+            else{loaded.Remove(c);Forget(c);}
+        }
+        void Forget(Creature c){
+            string id;
+            if(hostIds.TryGetValue(c,out id)){hostIds.Remove(c);encounters.Remove(id);}
+            samples.Remove(c);
+        }
+        static bool Free(Creature c){
+            if(!c || !c.isActiveAndEnabled || c.GetComponentInParent<SubRoot>() || c.GetComponentInParent<SeaTruckSegment>() ||
+                c.GetComponentInParent<WaterPark>() || c.GetComponentInParent<Player>())return false;
+            var pickup=c.GetComponent<Pickupable>();
+            return !pickup || (!pickup.attached && (!Inventory.main || !Inventory.main.container.Contains(pickup)));
+        }
+        Creature Resolve(string id,string classId,Vector3 pos){
+            Creature existing;
+            if(encounters.TryGetValue(id,out existing)){
+                if(Free(existing))return existing;
+                Forget(existing);
+            }
+            UniqueIdentifier uid;Creature chosen=null;
+            if(UniqueIdentifier.TryGetIdentifier(id,out uid) && uid){
+                var prefab=uid as PrefabIdentifier;
+                if(prefab && prefab.ClassId==classId){
+                    var exact=prefab.GetComponent<Creature>();
+                    if(Free(exact)){Forget(exact);chosen=exact;}
+                }
+            }
+            if(!chosen){
+                float nearest=18f*18f;
+                foreach(var c in loaded){
+                    if(!c || hostIds.ContainsKey(c))continue;
+                    float distance=(c.transform.position-pos).sqrMagnitude;
+                    if(distance>=nearest)continue;
+                    var prefab=c.GetComponent<PrefabIdentifier>();
+                    if(!prefab || prefab.ClassId!=classId || !Free(c))continue;
+                    var live=c.GetComponent<LiveMixin>();if(!live || !live.IsAlive())continue;
+                    nearest=distance;chosen=c;
+                }
+            }
+            if(chosen){encounters[id]=chosen;hostIds[chosen]=id;}
+            return chosen;
+        }
+        void Cleanup(){
+            if(Time.realtimeSinceStartup<nextCleanup)return;
+            nextCleanup=Time.realtimeSinceStartup+1;
+            foreach(var c in hostIds.Keys.Where(c=>!c || !samples.ContainsKey(c) || Time.realtimeSinceStartup-samples[c]>6).ToArray())Forget(c);
         }
         internal bool Simulate(Creature c){
             float last;
@@ -102,7 +150,7 @@ namespace BelowZeroDive
             if(Time.realtimeSinceStartup>=nextScan){
                 nextScan=Time.realtimeSinceStartup+1;
                 nearby.Clear();
-                nearby.AddRange(loaded.Where(c=>c && (c.transform.position-peer).sqrMagnitude<6400)
+                nearby.AddRange(loaded.Where(c=>c && (c.transform.position-peer).sqrMagnitude<6400 && Free(c))
                     .OrderBy(c=>(c.transform.position-peer).sqrMagnitude).Take(10));
             }
             if(nearby.Count==0)return ".";
@@ -115,17 +163,15 @@ namespace BelowZeroDive
                 q.x.ToString("R",culture),q.y.ToString("R",culture),q.z.ToString("R",culture),q.w.ToString("R",culture),health.health.ToString("R",culture)});
         }
         internal void In(string data){
-            if(host||data==".")return;
-            var f=data.Split(',');Guid id;UniqueIdentifier uid;
-            if(f.Length!=11 || f[0]!=SharedStation.Active.WorldId || !Guid.TryParseExact(f[1],"D",out id) ||
-                !UniqueIdentifier.TryGetIdentifier(f[1],out uid)||!uid)return;
-            var prefab=uid as PrefabIdentifier;if(!prefab||prefab.ClassId!=f[2])return;
-            var creature=prefab.GetComponent<Creature>();var health=prefab.GetComponent<LiveMixin>();
-            if(!creature||!health||health.health<=0)return;
+            if(host)return;Cleanup();if(data==".")return;
+            var f=data.Split(',');Guid id;
+            if(f.Length!=11 || f[0]!=SharedStation.Active.WorldId || !Guid.TryParseExact(f[1],"D",out id))return;
             var v=new float[8];
             for(int i=0;i<v.Length;i++)if(!float.TryParse(f[i+3],NumberStyles.Float,culture,out v[i])||!(Math.Abs(v[i])<100000))return;
             var pos=new Vector3(v[0],v[1],v[2]);var rot=new Quaternion(v[3],v[4],v[5],v[6]);
-            if((Player.main.transform.position-pos).sqrMagnitude>10000 || Math.Abs(Quaternion.Dot(rot,rot)-1)>.03f || v[7]<=0 || v[7]>health.maxHealth)return;
+            if((Player.main.transform.position-pos).sqrMagnitude>10000 || Math.Abs(Quaternion.Dot(rot,rot)-1)>.03f || v[7]<=0)return;
+            var creature=Resolve(f[1],f[2],pos);if(!creature)return;
+            var health=creature.GetComponent<LiveMixin>();if(!health || !health.IsAlive() || v[7]>health.maxHealth)return;
             creature.transform.SetPositionAndRotation(pos,rot);
             health.health=v[7];samples[creature]=Time.realtimeSinceStartup;
         }

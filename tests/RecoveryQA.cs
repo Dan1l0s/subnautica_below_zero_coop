@@ -13,6 +13,38 @@ public partial class PairQA
             .Select(c=>c.GetComponent<PrefabIdentifier>()).Where(id=>id && !string.IsNullOrEmpty(id.Id))
             .Select(id=>id.ClassId+" "+id.Id).OrderBy(s=>s,StringComparer.Ordinal).ToArray();
         File.WriteAllLines(Path.Combine(signals,role+"-native-wildlife"),natural);
+        while(!Has("host-native-wildlife") || !Has("guest-native-wildlife"))yield return null;
+        if(role=="guest"){
+            var wildlife=typeof(Fleet).Assembly.GetType("BelowZeroDive.Wildlife");
+            var active=AccessTools.Field(wildlife,"Active").GetValue(null);
+            var encounters=(System.Collections.Generic.Dictionary<string,Creature>)AccessTools.Field(wildlife,"encounters").GetValue(active);
+            var hostNatural=File.ReadAllLines(Path.Combine(signals,"host-native-wildlife"));
+            float deadline=Time.realtimeSinceStartup+15;string chosen=null;
+            while(chosen==null && Time.realtimeSinceStartup<deadline){
+                foreach(var pair in encounters){
+                    if(!pair.Value)continue;var uid=pair.Value.GetComponent<PrefabIdentifier>();
+                    if(uid.Id!=pair.Key && Array.IndexOf(hostNatural,uid.ClassId+" "+pair.Key)>=0){chosen=pair.Key;break;}
+                }
+                yield return null;
+            }
+            if(chosen==null)throw new Exception("No native cross-slot wildlife binding out of "+encounters.Count);
+            File.WriteAllText(Path.Combine(signals,"wild-target"),chosen);
+            while(!Has("wild-damage"))yield return null;
+            float targetHp=float.Parse(File.ReadAllText(Path.Combine(signals,"wild-damage")),System.Globalization.CultureInfo.InvariantCulture);
+            deadline=Time.realtimeSinceStartup+14;
+            while((!encounters.ContainsKey(chosen) || !encounters[chosen] || Math.Abs(encounters[chosen].GetComponent<LiveMixin>().health-targetHp)>.01f) && Time.realtimeSinceStartup<deadline)yield return null;
+            if(!encounters.ContainsKey(chosen) || !encounters[chosen] || Math.Abs(encounters[chosen].GetComponent<LiveMixin>().health-targetHp)>.01f)throw new Exception("Damage to wild native animal not observed");
+            Signal("guest-natural-encounter");
+        }else{
+            while(!Has("wild-target"))yield return null;
+            UniqueIdentifier target;
+            if(!UniqueIdentifier.TryGetIdentifier(File.ReadAllText(Path.Combine(signals,"wild-target")),out target))throw new Exception("Natural target unloaded");
+            var live=target.GetComponent<LiveMixin>();float old=live.health;
+            live.TakeDamage(Math.Min(2,old*.15f),target.transform.position,DamageType.Normal,null);
+            if(live.health>=old)throw new Exception("Natural target immune to fixture damage");
+            File.WriteAllText(Path.Combine(signals,"wild-damage"),live.health.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            while(!Has("guest-natural-encounter"))yield return null;
+        }
         var asset=CraftData.GetPrefabForTechTypeAsync(TechType.BruteShark,false);yield return asset;
         string file=Path.Combine(signals,"shark-id");
         if(role=="host")File.WriteAllText(file,Guid.NewGuid().ToString("D"));
