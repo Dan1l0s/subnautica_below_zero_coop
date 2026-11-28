@@ -1,4 +1,4 @@
-param([string]$GameDirectory,[switch]$CompileTests)
+param([string]$GameDirectory,[switch]$CompileTests,[switch]$TestsOnly)
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath $PSScriptRoot
 if(!$GameDirectory){
@@ -18,7 +18,7 @@ if(!(Test-Path $zip)){ Invoke-WebRequest -UseBasicParsing "https://github.com/Be
 if((Get-FileHash $zip).Hash -ne $hash){throw 'Контрольная сумма BepInEx не совпала.'}
 $buildRoot=(Resolve-Path build).Path
 $payload=Join-Path $buildRoot 'payload'
-Expand-Archive -LiteralPath $zip -DestinationPath $payload -Force
+if(!$TestsOnly){Expand-Archive -LiteralPath $zip -DestinationPath $payload -Force}
 Copy-Item third_party/BepInEx-LICENSE.txt $payload -Force
 New-Item -ItemType Directory -Force "$payload/BepInEx/plugins"|Out-Null
 $core="$payload/BepInEx/core"
@@ -29,25 +29,27 @@ function Compile([string[]]$Options){
     if($LASTEXITCODE -ne 0){throw 'Ошибка компиляции.'}
 }
 $plugin="$payload/BepInEx/plugins/DiveLink.dll"
-$sources=@(Get-ChildItem src/DiveLink/*.cs|ForEach-Object FullName)
-Compile (@('/noconfig','/nostdlib','/target:library',"/out:$plugin")+$gameRefs+$sources)
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-$archive=Join-Path $buildRoot 'payload.zip'
-if(Test-Path $archive){Remove-Item -LiteralPath $archive}
-[IO.Compression.ZipFile]::CreateFromDirectory($payload,$archive)
-$forms=@('/target:winexe','/r:System.IO.Compression.dll','/r:System.Windows.Forms.dll','/r:System.Drawing.dll')
-$launcher=Join-Path $buildRoot 'Launcher.exe'
-$shared=(Resolve-Path src/Launcher/Files.cs).Path
-Compile ($forms+@("/resource:$archive,payload","/out:$launcher",$shared,(Resolve-Path src/Launcher/Launcher.cs).Path))
-$setup=Join-Path (Resolve-Path artifacts) 'DiveLink-Setup-0.11.exe'
-Compile ($forms+@("/resource:$launcher,launcher","/out:$setup",$shared,(Resolve-Path src/Launcher/Setup.cs).Path))
-if($CompileTests){
+if(!$TestsOnly){
+    $sources=@(Get-ChildItem src/DiveLink/*.cs|ForEach-Object FullName)
+    Compile (@('/noconfig','/nostdlib','/target:library',"/out:$plugin")+$gameRefs+$sources)
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive=Join-Path $buildRoot 'payload.zip'
+    if(Test-Path $archive){Remove-Item -LiteralPath $archive}
+    [IO.Compression.ZipFile]::CreateFromDirectory($payload,$archive)
+    $forms=@('/target:winexe','/r:System.IO.Compression.dll','/r:System.Windows.Forms.dll','/r:System.Drawing.dll')
+    $launcher=Join-Path $buildRoot 'Launcher.exe'
+    $shared=(Resolve-Path src/Launcher/Files.cs).Path
+    Compile ($forms+@("/resource:$archive,payload","/out:$launcher",$shared,(Resolve-Path src/Launcher/Launcher.cs).Path))
+    $setup=Join-Path (Resolve-Path artifacts) 'DiveLink-Setup-0.11.exe'
+    Compile ($forms+@("/resource:$launcher,launcher","/out:$setup",$shared,(Resolve-Path src/Launcher/Setup.cs).Path))
+}
+if($CompileTests -or $TestsOnly){
     Compile @('/target:library',"/out:$buildRoot/SilentAudio.dll","/r:$core/Mono.Cecil.dll",(Resolve-Path tests/SilentAudio.cs).Path)
     $gameRefs+=@("/r:$managed/FMODUnity.dll")
     Compile (@('/noconfig','/nostdlib','/target:library',"/out:$buildRoot/GameQA.dll","/r:$plugin")+$gameRefs+@((Resolve-Path tests/GameQA.cs).Path,(Resolve-Path tests/CatalogQA.cs).Path))
-    Compile (@('/noconfig','/nostdlib','/target:library',"/out:$buildRoot/PairQA.dll","/r:$plugin")+$gameRefs+@((Resolve-Path tests/PairQA.cs).Path,(Resolve-Path tests/RecoveryQA.cs).Path,(Resolve-Path tests/BaseCrashQA.cs).Path,(Resolve-Path tests/LinkNoise.cs).Path,(Resolve-Path tests/JourneyQA.cs).Path,(Resolve-Path tests/SurvivalQA.cs).Path,(Resolve-Path tests/ArchitectQA.cs).Path))
+    Compile (@('/noconfig','/nostdlib','/target:library',"/out:$buildRoot/PairQA.dll","/r:$plugin")+$gameRefs+@((Resolve-Path tests/PairQA.cs).Path,(Resolve-Path tests/SoakQA.cs).Path,(Resolve-Path tests/RecoveryQA.cs).Path,(Resolve-Path tests/BaseCrashQA.cs).Path,(Resolve-Path tests/LinkNoise.cs).Path,(Resolve-Path tests/JourneyQA.cs).Path,(Resolve-Path tests/SurvivalQA.cs).Path,(Resolve-Path tests/ArchitectQA.cs).Path))
     Compile @("/out:$buildRoot/NetCheck.exe",(Resolve-Path src/DiveLink/DiveLink.cs).Path,(Resolve-Path tests/NetCheck.cs).Path)
     $ledger=@('CargoStore','ItemData','SnapshotStream','GuestEscrow','HarvestLedger')|ForEach-Object {(Resolve-Path "src/DiveLink/$_.cs").Path}
     Compile (@("/out:$buildRoot/Tests.exe",(Resolve-Path tests/Tests.cs).Path)+$ledger)
 }
-Write-Host $setup
+if(!$TestsOnly){Write-Host $setup}

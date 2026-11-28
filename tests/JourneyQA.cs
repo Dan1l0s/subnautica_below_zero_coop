@@ -117,10 +117,12 @@ public partial class PairQA {
         Signal(role+"-pass");
     }
     static bool swimming;
+    static Vector3 swimInput=Vector3.forward;
     static void Swim(PlayerMotor __instance,ref Vector3 ___movementInputDirection){
-        if(swimming && __instance.GetComponentInParent<Player>()==Player.main)___movementInputDirection=Vector3.forward;
+        if(swimming && __instance.GetComponentInParent<Player>()==Player.main)___movementInputDirection=swimInput;
     }
     IEnumerator EquipDiveTank(){
+        if(soak && Inventory.main.equipment.GetTechTypeInSlot("Tank")==TechType.HighCapacityTank)yield break;
         var tank=CraftData.GetPrefabForTechTypeAsync(TechType.HighCapacityTank,false);yield return tank;
         var tankItem=CraftData.InstantiateFromPrefab(tank.GetResult(),TechType.HighCapacityTank,true).GetComponent<Pickupable>();
         tankItem.Pickup(false);
