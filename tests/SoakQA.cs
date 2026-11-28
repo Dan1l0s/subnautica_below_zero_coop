@@ -174,7 +174,15 @@ public partial class PairQA {
             !fleet.Contains(CargoStore.Id(raw)) || Train(cabins[0]).Count!=3)
             throw new Exception("Saved guest-built train "+raw+": "+string.Join(" / ",seen));
         if(!Story.StoryGoalManager.main.IsAlanOnboard())throw new Exception("Lost AL-AN on slot reload");
+        while(View()==null)yield return null;
+        var snapshot=View();
+        var inventory=Inventory.main.container;
+        var rows=inventory.GetItemTypes().SelectMany(t=>inventory.GetItems(t)).Select(i=>"bag "+i.item.GetComponent<UniqueIdentifier>().Id+" "+i.item.GetTechType())
+            .Concat(snapshot.items.Where(i=>i.owner[0]!='C').Select(i=>"cargo "+i.id+" "+i.kind+" "+i.owner+" "+i.version))
+            .Concat(snapshot.boxes.Select(b=>"container "+b.id)).OrderBy(v=>v,StringComparer.Ordinal);
+        File.WriteAllLines(Path.Combine(signals,role+"-migration.txt"),rows.ToArray());
         Signal(role+"-saved-train-pass");
+        Signal(role+"-pass");
     }
     IEnumerator SoloStory(){
         var story=Story.StoryGoalManager.main;
@@ -279,8 +287,7 @@ public partial class PairQA {
         Player.main.SetPrecursorOutOfWater(false);
         ReturnToWater(new Vector3(45,-1,-75));yield return Stage("patrol",Survey(start+665));
         var shot=new Texture2D(2,2);
-        yield return SaveLoadManager.main.SaveToTemporaryStorageAsync(shot);Destroy(shot);
-        yield return SaveLoadManager.main.SaveToDeepStorageAsync();
+        yield return SaveNativeCheckpoint(shot);
         var story=Story.StoryGoalManager.main;
         if(!Player.main.IsAlive() || !story.IsAlanOnboard())throw new Exception("Final player or story state lost");
         soakStage=null;Signal(role+"-pass");

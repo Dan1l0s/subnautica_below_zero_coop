@@ -58,7 +58,23 @@ public partial class PairQA:BaseUnityPlugin
         h.Patch(AccessTools.Constructor(typeof(UserStoragePC),new[]{typeof(string)}),prefix:new HarmonyMethod(typeof(PairQA),"PathPatch"));
         h.Patch(AccessTools.PropertyGetter(typeof(PlatformUtils),"temporaryCachePath"),prefix:new HarmonyMethod(typeof(PairQA),"Cache"));
     }
+    IEnumerator SaveNativeCheckpoint(Texture2D image){
+        var manager=SaveLoadManager.main;
+        while(manager.isSaving)yield return null;
+        manager.NotifySaveInProgress(true);
+        try{
+            var temp=manager.SaveToTemporaryStorageAsync(image);yield return temp;
+            if((int)temp.GetResult().error!=0)throw new IOException(temp.GetResult().errorMessage);
+            var disk=manager.SaveToDeepStorageAsync();yield return disk;
+            if((int)disk.GetResult().error!=0)throw new IOException(disk.GetResult().errorMessage);
+        }finally{manager.NotifySaveInProgress(false);Destroy(image);}
+    }
     void Signal(string tag){
+        if(role=="guest" && Environment.GetEnvironmentVariable("DIVELINK_QA_CLEAN_GUEST")=="1" && Inventory.main && Inventory.main.container!=null){
+            var group=Inventory.main.container.GetItems(TechType.Quartz);
+            File.AppendAllText(Path.Combine(signals,"quartz-trace.txt"),tag+" "+DateTime.UtcNow.ToString("O")+" count="+Quartz()+" uids="+
+                (group==null?"-":string.Join(",",group.Select(i=>i.item.GetComponent<UniqueIdentifier>().Id).ToArray()))+Environment.NewLine);
+        }
         if(soakStage!=null && tag==role+"-pass")tag=role+"-done-"+soakStage;
         if(tag==role+"-ready"){measureFrames=true;frameTimes.Clear();}
         if((tag==role+"-pass" || tag==role+"-recovery-pass") && frameTimes.Count>1){
@@ -99,7 +115,9 @@ public partial class PairQA:BaseUnityPlugin
         var storage=PlatformUtils.main.GetUserStorage() as UserStoragePC;if(storage==null)throw new Exception("PC storage required");
         AccessTools.Field(typeof(UserStoragePC),"savePath").SetValue(storage,Path.Combine(root,"saves"));
         string phase=Environment.GetEnvironmentVariable("DIVELINK_QA_RECOVERY");
-        if(!string.IsNullOrEmpty(phase) && phase!="new"){
+        if(phase=="crash" && role=="guest" && Environment.GetEnvironmentVariable("DIVELINK_QA_CLEAN_GUEST")=="1"){
+            // The launcher has selected the recovered slot. Let the production plugin load it.
+        }else if(!string.IsNullOrEmpty(phase) && phase!="new"){
             yield return SaveLoadManager.main.LoadSlotsAsync();
             if(SaveLoadManager.main.GetActiveSlotNames().Length!=1)throw new Exception("Expected one saved world");
             AccessTools.Method(typeof(uGUI_MainMenu),"LoadMostRecentSavedGame").Invoke(FindObjectOfType<uGUI_MainMenu>(),null);

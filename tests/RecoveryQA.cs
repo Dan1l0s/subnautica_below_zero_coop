@@ -206,8 +206,13 @@ public partial class PairQA
             while(!Has("host-new-berth") || !Has("guest-new-berth"))yield return null;
             yield return new WaitForSecondsRealtime(2);
             var image=new Texture2D(2,2);
-            yield return SaveLoadManager.main.SaveToTemporaryStorageAsync(image);
-            Destroy(image);yield return SaveLoadManager.main.SaveToDeepStorageAsync();
+            yield return SaveNativeCheckpoint(image);
+            if(Environment.GetEnvironmentVariable("DIVELINK_QA_CLEAN_GUEST")=="1"){
+                if(role=="guest"){
+                    while((string)AccessTools.Field(typeof(DivePlugin),"vaultNotice").GetValue(FindObjectOfType<DivePlugin>())!="Сохранение друга записано у хоста.")yield return new WaitForSecondsRealtime(1);
+                    Signal("guest-train-uploaded");
+                }else while(!Has("guest-train-uploaded"))yield return null;
+            }
             Signal(role+"-pass");Application.Quit();yield break;
         }
         if(phase=="reload" && role=="host"){

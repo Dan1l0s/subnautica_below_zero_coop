@@ -1,7 +1,8 @@
-param([Parameter(Mandatory)][string]$GameDirectory,[switch]$Pair,[switch]$Soak,[switch]$FurnitureAudit,[switch]$BayAudit,[switch]$FleetBuilds,[switch]$OtherVehicles,[switch]$Recovery,[switch]$BaseRecovery,[switch]$Expedition,[switch]$Catalog,[switch]$ExistingBuild,[switch]$LinkNoise,[switch]$Visible,[switch]$Rendering,[switch]$Record,[switch]$Campaign,[switch]$PartnerFilm,[switch]$Coast,[switch]$Handling,[switch]$Chair,[switch]$Fruit,[switch]$GroundItems,[switch]$Bed,[switch]$Respawn,[switch]$Transfer,[switch]$Architect,[switch]$Research,[switch]$Journey,[switch]$Landing,[switch]$Trail,[switch]$Spires,[switch]$WormHit,[switch]$WormPair,[switch]$Tower,[switch]$Frozen,[switch]$Gate,[switch]$Credits,[switch]$Caches,[switch]$Traverse,[switch]$Predator,[switch]$Sanctuary,[switch]$Outcrop,[int]$TimeoutSeconds=150)
+param([Parameter(Mandatory)][string]$GameDirectory,[switch]$Pair,[switch]$Soak,[switch]$FurnitureAudit,[switch]$BayAudit,[switch]$FleetBuilds,[switch]$OtherVehicles,[switch]$Recovery,[switch]$BaseRecovery,[switch]$CleanGuest,[switch]$CleanTrain,[string]$SeedWorld,[string]$SeedPlugin,[switch]$SeedAfterRemoval,[ipaddress]$ConnectAddress='127.0.0.1',[ValidateRange(1,65535)][int]$ListenPort,[switch]$Expedition,[switch]$Catalog,[switch]$ExistingBuild,[switch]$LinkNoise,[switch]$Visible,[switch]$Rendering,[switch]$Record,[switch]$Campaign,[switch]$PartnerFilm,[switch]$Coast,[switch]$Handling,[switch]$Chair,[switch]$Fruit,[switch]$GroundItems,[switch]$Bed,[switch]$Respawn,[switch]$Transfer,[switch]$Architect,[switch]$Research,[switch]$Journey,[switch]$Landing,[switch]$Trail,[switch]$Spires,[switch]$WormHit,[switch]$WormPair,[switch]$Tower,[switch]$LateTower,[switch]$Frozen,[switch]$Gate,[switch]$Credits,[switch]$Caches,[switch]$Traverse,[switch]$Predator,[switch]$Sanctuary,[switch]$Outcrop,[int]$TimeoutSeconds=150)
 $ErrorActionPreference='Stop'
 if($Campaign){$Pair=$true;$Landing=$true;$Transfer=$true;$Credits=$true;if(!$PSBoundParameters.ContainsKey('TimeoutSeconds')){$TimeoutSeconds=1800}}
 if($PartnerFilm){$Pair=$true;$Record=$true}
+if($LateTower){$Tower=$true}
 if($WormHit){$WormPair=$true}
 if($WormPair){$Spires=$true}
 if($Credits){$Gate=$true}
@@ -10,6 +11,9 @@ if($Coast -or $Handling -or $Caches -or $Gate -or $Frozen -or $Tower -or $Spires
 if($Soak){$Pair=$true;$Landing=$true;if(!$PSBoundParameters.ContainsKey('TimeoutSeconds')){$TimeoutSeconds=1200}}
 if($Transfer){$Architect=$true}
 if($Record -or $Fruit -or $GroundItems -or $Bed -or $Respawn -or $Architect -or $Research -or $Journey -or $Landing -or $Trail -or $Traverse -or $Predator -or $Sanctuary -or $Outcrop){$Pair=$true}
+if($SeedWorld){$Pair=$true;$SeedWorld=(Resolve-Path -LiteralPath $SeedWorld).Path}
+if($CleanGuest){$BaseRecovery=$true}
+if($CleanTrain){$Recovery=$true}
 if($BaseRecovery){$Recovery=$true}
 if($OtherVehicles -or $Recovery -or $Expedition -or $LinkNoise){$Pair=$true}
 $repo=Split-Path $PSScriptRoot -Parent
@@ -19,7 +23,7 @@ $qaRoot=if($env:DIVELINK_QA_WORKDIR){$env:DIVELINK_QA_WORKDIR}else{"$repo/build"
 $test=New-Item -Type Directory -Path (Join-Path $qaRoot $tag)
 $compiled=New-Item -Type Directory -Path "$test/compiled"
 Copy-Item "$repo/build/payload" $compiled -Recurse
-foreach($name in 'PairQA.dll','GameQA.dll','SilentAudio.dll'){Copy-Item "$repo/build/$name" $compiled}
+foreach($name in 'PairQA.dll','GameQA.dll','SilentAudio.dll','Launcher.exe'){Copy-Item "$repo/build/$name" $compiled}
 $roles=if($Pair){@('host','guest')}else{@('single')}
 $jobs=@()
 if($Visible){
@@ -63,11 +67,19 @@ try{
     try{[void]$pairLease.WaitOne()}catch [Threading.AbandonedMutexException]{}
     # Avoid the system ephemeral range used by Steam while the host is booting.
     for($attempt=0;$attempt -lt 20;$attempt++){
-        $candidate=Get-Random -Minimum 16000 -Maximum 28000
+        $candidate=if($ListenPort){$ListenPort}else{Get-Random -Minimum 16000 -Maximum 28000}
         try{$probe=[Net.Sockets.UdpClient]::new($candidate);$probe.Dispose();break}
-        catch [Net.Sockets.SocketException]{if($attempt -eq 19){throw}}
+        catch [Net.Sockets.SocketException]{if($ListenPort -or $attempt -eq 19){throw}}
     }
     $env:DIVELINK_QA_PORT=[string]$candidate
+    if($SeedWorld){$env:DIVELINK_QA_SAVED_BUILD="1";$env:DIVELINK_QA_RECOVERY="saved-build"}
+    if($SeedAfterRemoval){
+        $env:DIVELINK_QA_BASE="1";$env:DIVELINK_QA_RECOVERY="after-removal"
+        Remove-Item Env:DIVELINK_QA_SAVED_BUILD -ErrorAction SilentlyContinue
+        foreach($marker in Get-ChildItem -LiteralPath $SeedWorld -File | Where-Object { $_.Name -in @("guest-locker-id","habitat-id") -or $_.Name -like "refund-*" }){
+            Copy-Item -LiteralPath $marker.FullName -Destination $test.FullName
+        }
+    }
     if($Campaign){$env:DIVELINK_QA_CAMPAIGN="1"}
     if($PartnerFilm){$env:DIVELINK_QA_PARTNER_FILM="1"}
     if($WormHit){$env:DIVELINK_QA_WORM_HIT="1"}
@@ -80,6 +92,7 @@ try{
     if($Gate){$env:DIVELINK_QA_GATE="1"}
     if($Frozen){$env:DIVELINK_QA_FROZEN="1"}
     if($Tower){$env:DIVELINK_QA_TOWER="1"}
+    if($LateTower){$env:DIVELINK_QA_LATE_TOWER="1"}
     if($Spires){$env:DIVELINK_QA_SPIRES="1"}
     if($FleetBuilds){$env:DIVELINK_QA_FLEET_BUILDS='1'}
     if($BayAudit){$env:DIVELINK_QA_BAY='1'}
@@ -101,6 +114,7 @@ try{
     if($Landing){$env:DIVELINK_QA_LANDING="1"}
     if($Journey){$env:DIVELINK_QA_JOURNEY="1"}
     if($BaseRecovery){$env:DIVELINK_QA_BASE="1"}
+    if($CleanGuest -or $CleanTrain){$env:DIVELINK_QA_CLEAN_GUEST="1"}
     if($Recovery){$env:DIVELINK_QA_RECOVERY="new"}
     if($LinkNoise){$env:DIVELINK_QA_NOISE="1"}
     if($Catalog){$env:DIVELINK_QA_CATALOG="1"}
@@ -116,7 +130,7 @@ try{
     foreach($role in $roles){
         if($role -eq 'guest'){
             $startLimit=[DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
-            while(!(Test-Path (Join-Path $test $(if($Landing -or $Sanctuary -or $Soak){"host-menu"}else{"host-ready"})))){
+            while(!(Test-Path (Join-Path $test $(if($LateTower){"host-tower-verified"}elseif($Landing -or $Sanctuary -or $Soak){"host-menu"}else{"host-ready"})))){
                 if($jobs[0].proc.HasExited -or [DateTime]::UtcNow -ge $startLimit){throw "Host failed to load: $test"}
                 Set-TestWindow $jobs[0]
                 Start-Sleep -Milliseconds 500
@@ -130,10 +144,15 @@ try{
         New-Item -Type Directory -Force "$dir/SNAppData/SavedGames","$dir/BepInEx/config"|Out-Null
         New-Item -Type Directory -Force "$dir/BepInEx/patchers"|Out-Null
         Copy-Item "$compiled/SilentAudio.dll" "$dir/BepInEx/patchers/"
+        if($SeedPlugin){Copy-Item -LiteralPath $SeedPlugin -Destination "$dir/BepInEx/plugins/DiveLink.dll" -Force}
+        if($SeedWorld){
+            Copy-Item -LiteralPath "$SeedWorld/$role/saves" -Destination "$dir/saves" -Recurse
+            Copy-Item -LiteralPath "$SeedWorld/$role/BepInEx/config/DiveLink" -Destination "$dir/BepInEx/config/DiveLink" -Recurse
+        }
         if($Pair){
             Copy-Item "$compiled/PairQA.dll" "$dir/BepInEx/plugins/"
             $mode=if($role -eq 'host'){'host'}else{'join'}
-            [IO.File]::WriteAllLines("$dir/BepInEx/config/DiveLinkLaunch.txt",@($mode,'127.0.0.1',$sessionCode))
+            [IO.File]::WriteAllLines("$dir/BepInEx/config/DiveLinkLaunch.txt",@($mode,$ConnectAddress.ToString(),$sessionCode))
         }else{Copy-Item "$compiled/GameQA.dll" "$dir/BepInEx/plugins/"}
         $display=if($Record -or $Rendering){"-screen-fullscreen 0 -screen-width 800 -screen-height 450"}elseif($Visible){"-screen-fullscreen 0 -screen-width $width -screen-height $height"}else{"-batchmode -nographics -noaudio"}
         $style=if($Visible){'Normal'}else{'Hidden'}
@@ -160,7 +179,7 @@ try{
             $failure=Join-Path $test.FullName "$($job.role)-failed"
             if(Test-Path $failure){throw (Get-Content -LiteralPath $failure -Raw)}
             $log="$($job.dir)/BepInEx/LogOutput.log"
-            $match=if($Pair){"$($job.role)-pass"}else{"QA_DONE_$($job.proc.Id)"}
+            $match=if($SeedAfterRemoval){"$($job.role)-removal-persisted"}elseif($Pair){"$($job.role)-pass"}else{"QA_DONE_$($job.proc.Id)"}
             if(($Pair -and (Test-Path (Join-Path $test $match))) -or (!$Pair -and (Test-Path $log) -and (Select-String -LiteralPath $log -SimpleMatch -Pattern $match -Quiet))){$done++}
             elseif($job.proc.HasExited){throw "Test client exited: $($job.role)"}
         }
@@ -174,7 +193,7 @@ try{
     foreach($p in Get-CimInstance Win32_Process -Filter "Name='SubnauticaZero.exe'"){
         if($p.ExecutablePath -in $expected -and $p.CommandLine.Contains($tag)){Stop-Process -Id $p.ProcessId -Force}
     }
-    Remove-Item Env:DIVELINK_QA_CAMPAIGN,Env:DIVELINK_QA_WORM_HIT,Env:DIVELINK_QA_COAST,Env:DIVELINK_QA_CREDITS,Env:DIVELINK_QA_CHAIR,Env:DIVELINK_QA_HANDLING,Env:DIVELINK_QA_CACHES,Env:DIVELINK_QA_GATE,Env:DIVELINK_QA_PARTNER_FILM,Env:DIVELINK_QA_WORM_PAIR,Env:DIVELINK_QA_FROZEN,Env:DIVELINK_QA_TOWER,Env:DIVELINK_QA_SPIRES,Env:DIVELINK_QA_FLEET_BUILDS,Env:DIVELINK_QA_BAY,Env:DIVELINK_QA_FURNITURE,Env:DIVELINK_QA_SOAK,Env:DIVELINK_QA_FRUIT,Env:DIVELINK_QA_GROUND,Env:DIVELINK_QA_BED,Env:DIVELINK_QA_RESPAWN,Env:DIVELINK_QA_TRANSFER,Env:DIVELINK_QA_ARCHITECT,Env:DIVELINK_QA_RESEARCH,Env:DIVELINK_QA_PORT,Env:DIVELINK_QA_RECORD,Env:DIVELINK_QA_JOURNEY,Env:DIVELINK_QA_LANDING,Env:DIVELINK_QA_TRAIL,Env:DIVELINK_QA_TRAVERSE,Env:DIVELINK_QA_PREDATOR,Env:DIVELINK_QA_SANCTUARY,Env:DIVELINK_QA_OUTCROP,Env:DIVELINK_QA_ROLE,Env:DIVELINK_QA_SIGNALS,Env:DIVELINK_QA_WIDTH,Env:DIVELINK_QA_HEIGHT,Env:DIVELINK_QA_VEHICLES,Env:DIVELINK_QA_RECOVERY,Env:DIVELINK_QA_BASE,Env:DIVELINK_QA_EXPEDITION,Env:DIVELINK_QA_CATALOG,Env:DIVELINK_QA_NOISE -ErrorAction SilentlyContinue
+    Remove-Item Env:DIVELINK_QA_LATE_TOWER,Env:DIVELINK_QA_SAVED_BUILD,Env:DIVELINK_QA_CLEAN_GUEST,Env:DIVELINK_QA_CAMPAIGN,Env:DIVELINK_QA_WORM_HIT,Env:DIVELINK_QA_COAST,Env:DIVELINK_QA_CREDITS,Env:DIVELINK_QA_CHAIR,Env:DIVELINK_QA_HANDLING,Env:DIVELINK_QA_CACHES,Env:DIVELINK_QA_GATE,Env:DIVELINK_QA_PARTNER_FILM,Env:DIVELINK_QA_WORM_PAIR,Env:DIVELINK_QA_FROZEN,Env:DIVELINK_QA_TOWER,Env:DIVELINK_QA_SPIRES,Env:DIVELINK_QA_FLEET_BUILDS,Env:DIVELINK_QA_BAY,Env:DIVELINK_QA_FURNITURE,Env:DIVELINK_QA_SOAK,Env:DIVELINK_QA_FRUIT,Env:DIVELINK_QA_GROUND,Env:DIVELINK_QA_BED,Env:DIVELINK_QA_RESPAWN,Env:DIVELINK_QA_TRANSFER,Env:DIVELINK_QA_ARCHITECT,Env:DIVELINK_QA_RESEARCH,Env:DIVELINK_QA_PORT,Env:DIVELINK_QA_RECORD,Env:DIVELINK_QA_JOURNEY,Env:DIVELINK_QA_LANDING,Env:DIVELINK_QA_TRAIL,Env:DIVELINK_QA_TRAVERSE,Env:DIVELINK_QA_PREDATOR,Env:DIVELINK_QA_SANCTUARY,Env:DIVELINK_QA_OUTCROP,Env:DIVELINK_QA_ROLE,Env:DIVELINK_QA_SIGNALS,Env:DIVELINK_QA_WIDTH,Env:DIVELINK_QA_HEIGHT,Env:DIVELINK_QA_VEHICLES,Env:DIVELINK_QA_RECOVERY,Env:DIVELINK_QA_BASE,Env:DIVELINK_QA_EXPEDITION,Env:DIVELINK_QA_CATALOG,Env:DIVELINK_QA_NOISE -ErrorAction SilentlyContinue
     $pairLease.ReleaseMutex()
     $pairLease.Dispose()
 }

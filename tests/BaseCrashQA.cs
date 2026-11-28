@@ -163,6 +163,12 @@ public partial class PairQA
         while(!Has("host-verified-craft"))yield return null;
     }
     IEnumerator BaseCrash(string phase){
+        if(role=="guest" && Environment.GetEnvironmentVariable("DIVELINK_QA_CLEAN_GUEST")=="1"){
+            Inventory.main.container.onRemoveItem+=item=>{
+                if(item.item && item.item.GetTechType()==TechType.Quartz)
+                    File.AppendAllText(Path.Combine(signals,"quartz-removals.txt"),phase+" "+DateTime.UtcNow.ToString("O")+" "+Environment.StackTrace+Environment.NewLine);
+            };
+        }
         if(role=="host" && phase=="reload"){
             Base b=null;yield return CreateHabitat(v=>b=v);
             File.WriteAllText(Path.Combine(signals,"habitat-id"),b.GetComponent<UniqueIdentifier>().Id);
@@ -179,7 +185,18 @@ public partial class PairQA
                     while(Inventory.main.container.GetCount(ingredient.techType)<expected)yield return null;
                     if(Inventory.main.container.GetCount(ingredient.techType)!=expected)throw new Exception("Salvage duplicated after restart");
                 }
-                if(Quartz()!=1)throw new Exception("Quartz lost after dismantling");
+                var verifyUntil=Time.realtimeSinceStartup+18;
+                string diagnostics=Path.Combine(signals,"after-removal-quartz.txt");
+                do{
+                    var quartz=View().items.Single(i=>i.kind=="Quartz");
+                    var rawQuartz=SharedStation.NativeId(View().world,quartz);
+                    var got=Story.StoryGoalManager.main.completedGoals.Contains("DiveLink.Received."+rawQuartz);
+                    UniqueIdentifier instance;bool exists=UniqueIdentifier.TryGetIdentifier(rawQuartz,out instance);
+                    File.AppendAllText(diagnostics,"count="+Quartz()+" owner="+quartz.owner+" received="+got+" object="+(exists && instance?instance.name:"-")+Environment.NewLine);
+                    if(Quartz()!=0)break;
+                    yield return new WaitForSecondsRealtime(.5f);
+                }while(Time.realtimeSinceStartup<verifyUntil);
+                if(Quartz()!=1)throw new Exception("Quartz count after dismantling: "+Quartz());
                 while(Inventory.main.container.GetCount(TechType.CopperWire)<1)yield return null;
                 if(Inventory.main.container.GetCount(TechType.CopperWire)!=1)throw new Exception("Wire duplicated after rollback");
             }else{
@@ -196,9 +213,35 @@ public partial class PairQA
         if(phase=="new"){
             Signal(role+"-base-ready");
             while(!Has("guest-base-ready")||!Has("host-base-ready"))yield return null;
-            var image=new Texture2D(2,2);yield return SaveLoadManager.main.SaveToTemporaryStorageAsync(image);
-            Destroy(image);yield return SaveLoadManager.main.SaveToDeepStorageAsync();
+            bool cleanGuest=Environment.GetEnvironmentVariable("DIVELINK_QA_CLEAN_GUEST")=="1";
+            if(cleanGuest && role=="guest"){
+                var task=CraftData.GetPrefabForTechTypeAsync(TechType.Diamond,false);yield return task;
+                var gem=CraftData.InstantiateFromPrefab(task.GetResult(),TechType.Diamond,true).GetComponent<Pickupable>();
+                gem.Pickup(false);Inventory.main.container.AddItem(gem);
+                File.WriteAllText(Path.Combine(signals,"guest-diamond-id"),gem.GetComponent<UniqueIdentifier>().Id);
+                var checkpointPosition=Player.main.transform.position;
+                File.WriteAllText(Path.Combine(signals,"guest-checkpoint-pos"),JsonUtility.ToJson(checkpointPosition));
+            }
+            var image=new Texture2D(2,2);yield return SaveNativeCheckpoint(image);
+            if(cleanGuest){
+                if(role=="guest"){
+                    while((string)AccessTools.Field(typeof(DivePlugin),"vaultNotice").GetValue(FindObjectOfType<DivePlugin>())!="Сохранение друга записано у хоста.")yield return new WaitForSecondsRealtime(1);
+                    Signal("guest-checkpoint-confirmed");
+                }else while(!Has("guest-checkpoint-confirmed"))yield return null;
+            }
             Signal(role+"-pass");Application.Quit();yield break;
+        }
+        if(phase=="crash" && role=="guest" && Environment.GetEnvironmentVariable("DIVELINK_QA_CLEAN_GUEST")=="1"){
+            float bagLimit=Time.realtimeSinceStartup+24;
+            while(Inventory.main.container.GetCount(TechType.AluminumOxide)<1 && Time.realtimeSinceStartup<bagLimit)yield return null;
+            var gems=Inventory.main.container.GetItems(TechType.Diamond);
+            if(gems==null || gems.Count!=1 || gems[0].item.GetComponent<UniqueIdentifier>().Id!=File.ReadAllText(Path.Combine(signals,"guest-diamond-id")))throw new Exception("Clean guest backpack or unique identity differs");
+            var drift=Vector3.Distance(Player.main.transform.position,JsonUtility.FromJson<Vector3>(File.ReadAllText(Path.Combine(signals,"guest-crash-position"))));
+            File.WriteAllText(Path.Combine(signals,"guest-clean-position-delta"),drift.ToString("R"));
+            if(drift>2)throw new Exception("Clean guest arrival drift "+drift);
+            var rubies=Inventory.main.container.GetItems(TechType.AluminumOxide);
+            if(rubies==null||rubies.Count!=1||rubies[0].item.GetComponent<UniqueIdentifier>().Id!=File.ReadAllText(Path.Combine(signals,"guest-live-ruby")))throw new Exception("Fresh guest did not recover the unsaved ruby");
+            Signal("guest-clean-backpack-restored");
         }
         if(phase=="reload" && role=="host")Signal("host-reload-berth");
         // Keep a separate native mineral in the rollback so a lost inventory save must replay its delivery.
@@ -254,6 +297,19 @@ public partial class PairQA
                 throw new Exception("Saved physical locker or its contents differ");
         }
         if(phase=="reload"){
+            if(role=="guest" && Environment.GetEnvironmentVariable("DIVELINK_QA_CLEAN_GUEST")=="1"){
+                var asset=CraftData.GetPrefabForTechTypeAsync(TechType.AluminumOxide,false);yield return asset;
+                var ruby=CraftData.InstantiateFromPrefab(asset.GetResult(),TechType.AluminumOxide,true).GetComponent<Pickupable>();
+                ruby.Pickup(false);Inventory.main.container.AddItem(ruby);
+                string rubyId=ruby.GetComponent<UniqueIdentifier>().Id;File.WriteAllText(Path.Combine(signals,"guest-live-ruby"),rubyId);
+                var hostConfig=Path.Combine(signals,"host","BepInEx","config","DiveLink");
+                while(!Directory.GetFiles(hostConfig,"*.bag",SearchOption.AllDirectories).Any(path=>System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(File.ReadAllText(path))).Contains(rubyId)))yield return new WaitForSecondsRealtime(.2f);
+                var disk=Path.Combine(root,"saves",SaveLoadManager.main.GetCurrentSlot(),"scene-objects.bin");
+                if(System.Text.Encoding.ASCII.GetString(File.ReadAllBytes(disk)).Contains(rubyId))throw new Exception("Ruby already present in native checkpoint");
+                Signal("guest-ruby-confirmed-before-native-save");
+                yield return new WaitForSecondsRealtime(1);
+                File.WriteAllText(Path.Combine(signals,"guest-crash-position"),JsonUtility.ToJson(Player.main.transform.position));
+            }
             Signal(role+"-before-crash");
             if(role=="host"){while(!Has("guest-before-crash"))yield return null;Signal("host-crash-now");}
             yield break;
@@ -274,8 +330,7 @@ public partial class PairQA
         }
         while(View().items.Any(i=>i.owner=="B"+box))yield return null;
         if(View().items.Count(i=>i.kind=="Quartz")!=1)throw new Exception("Unexpected final ownership");
-        var staleSave=new Texture2D(2,2);yield return SaveLoadManager.main.SaveToTemporaryStorageAsync(staleSave);
-        Destroy(staleSave);yield return SaveLoadManager.main.SaveToDeepStorageAsync();Signal(role+"-saved-old-locker");
+        var staleSave=new Texture2D(2,2);yield return SaveNativeCheckpoint(staleSave);Signal(role+"-saved-old-locker");
         while(!Has("host-saved-old-locker") || !Has("guest-saved-old-locker"))yield return null;
         if(role=="guest")Story.StoryGoalManager.main.OnGoalComplete(Story.StoryGoalManager.main.alanDownloadedGoal);
         while(!Story.StoryGoalManager.main.IsAlanOnboard())yield return null;

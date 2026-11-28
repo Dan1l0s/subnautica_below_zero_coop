@@ -5,7 +5,9 @@ function Start-Client([string]$Role,[string]$Phase){
     $dir=Join-Path $TestDir $Role
     $env:DIVELINK_QA_RECOVERY=$Phase;$env:DIVELINK_QA_ROLE=$Role
     $mode=if($Role -eq 'host'){'host'}else{'join'}
-    [IO.File]::WriteAllLines("$dir/BepInEx/config/DiveLinkLaunch.txt",@($mode,'127.0.0.1',$Code))
+    $launch=@($mode,'127.0.0.1',$Code)
+    if($env:DIVELINK_QA_CLEAN_GUEST -eq '1' -and $Role -eq 'guest' -and $Phase -eq 'crash'){$launch+='slot0000'}
+    [IO.File]::WriteAllLines("$dir/BepInEx/config/DiveLinkLaunch.txt",$launch)
     $p=Start-Process "$dir/SubnauticaZero.exe" -ArgumentList "-batchmode -nographics -noaudio -job-worker-count 4 -logFile $Tag-$Phase.log" -WorkingDirectory $dir -WindowStyle Hidden -PassThru
     $running[$Role]=$p;$p.PriorityClass='BelowNormal'
 }
@@ -20,6 +22,21 @@ function Wait-Signal([string]$Name){
         if([DateTime]::UtcNow -gt $limit){throw "Missing $Name in $TestDir"}
         Start-Sleep -Milliseconds 350
     }
+}
+$restoreLauncher=Join-Path $TestDir "compiled/Launcher.exe"
+if(!(Test-Path $restoreLauncher)){$restoreLauncher=Join-Path $PSScriptRoot "../build/Launcher.exe"}
+$guestDir=Join-Path $TestDir 'guest'
+function Restore-CleanGuest {
+            $guestDir=(Resolve-Path -LiteralPath (Join-Path $TestDir 'guest')).Path
+            $testRoot=(Resolve-Path -LiteralPath $TestDir).Path
+            if([IO.Path]::GetDirectoryName($guestDir) -ne $testRoot){throw 'Unexpected recovery directory'}
+            foreach($relative in 'saves','BepInEx/config/DiveLink','temp'){
+                $source=(Resolve-Path -LiteralPath (Join-Path $guestDir $relative)).Path
+                if(!$source.StartsWith($guestDir+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){throw 'Unexpected guest test input'}
+                Move-Item -LiteralPath $source -Destination ($source+'.pre-crash')
+            }
+            & $restoreLauncher --verify-restore 127.0.0.1 $Code "$guestDir/saves" "$guestDir/BepInEx/config/DiveLink" $env:DIVELINK_QA_PORT | Out-Null
+            if(!(Test-Path -LiteralPath "$guestDir/saves/slot0000/gameinfo.json")){throw 'Clean guest restore failed'}
 }
 try{
     foreach($job in $Jobs){if(!$job.proc.WaitForExit(30000)){throw 'Clean quit timed out'}}
@@ -45,6 +62,9 @@ try{
         $running.guest.Kill();$running.guest.WaitForExit();$running.Remove('guest')
         Start-Client host crash
         Wait-Signal host-crash-locker
+        if($env:DIVELINK_QA_CLEAN_GUEST -eq '1'){
+            Restore-CleanGuest
+        }
         Start-Client guest crash
         Wait-Signal host-recovery-pass
         Wait-Signal guest-recovery-pass
@@ -52,13 +72,25 @@ try{
         $running.Clear()
         Start-Client host after-removal
         if($env:DIVELINK_QA_GROUND -eq '1'){Wait-Signal host-ground-rejoined}else{Wait-Signal host-removal-persisted}
+        if($env:DIVELINK_QA_CLEAN_GUEST -eq '1'){
+            & $restoreLauncher --verify-restore 127.0.0.1 $Code "$guestDir/saves" "$guestDir/BepInEx/config/DiveLink" $env:DIVELINK_QA_PORT | Out-Null
+            if($LASTEXITCODE){throw 'Cached guest refresh failed'}
+        }
         Start-Client guest after-removal
         Wait-Signal host-removal-persisted
         Wait-Signal guest-removal-persisted
         return
     }
     Wait-Signal guest-survived-host-crash
+    if($env:DIVELINK_QA_CLEAN_GUEST -eq '1'){
+        $running.guest.Kill();$running.guest.WaitForExit();$running.Remove('guest')
+    }
     Start-Client host crash
+    if($env:DIVELINK_QA_CLEAN_GUEST -eq '1'){
+        Wait-Signal host-crash-berth
+        Restore-CleanGuest
+        Start-Client guest crash
+    }
     Wait-Signal host-recovery-pass
     Wait-Signal guest-recovery-pass
 }finally{Remove-Item Env:DIVELINK_QA_SAVED_BUILD -ErrorAction SilentlyContinue;foreach($p in $running.Values){if(!$p.HasExited){$p.Kill();$p.WaitForExit()}}}

@@ -26,8 +26,7 @@ public partial class PairQA {
             item.Pickup(false);bag.AddItem(item);
             File.WriteAllText(Path.Combine(signals,role+"-original"),item.GetComponent<UniqueIdentifier>().Id);
             var image=new Texture2D(2,2);
-            yield return SaveLoadManager.main.SaveToTemporaryStorageAsync(image);Destroy(image);
-            yield return SaveLoadManager.main.SaveToDeepStorageAsync();
+            yield return SaveNativeCheckpoint(image);
             Signal(role+"-baseline-saved");
             while(!Has(other+"-baseline-saved"))yield return null;
             Signal(role+"-pass");Application.Quit();yield break;

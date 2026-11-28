@@ -258,9 +258,11 @@ public partial class PairQA {
         Signal(role+"-pass");
     }
     IEnumerator TowerTrip(){
-        while(!Has("host-ready") || !Has("guest-ready"))yield return null;
+        bool late=Environment.GetEnvironmentVariable("DIVELINK_QA_LATE_TOWER")=="1";
+        bool operates=late?role=="host":role=="guest";
+        if(!late)while(!Has("host-ready") || !Has("guest-ready"))yield return null;
         var story=Story.StoryGoalManager.main;
-        if(role=="guest"){
+        if(operates){
             var target=new Vector3(-224,45,-756);
             Player.main.SetPosition(target);
             AccessTools.Method(typeof(Player),"OnPlayerPositionCheat").Invoke(Player.main,null);
@@ -310,16 +312,16 @@ public partial class PairQA {
         var mode=File.ReadAllText(Path.Combine(signals,"tower-mode-key"));
         while(!story.IsGoalComplete(mode) && Time.realtimeSinceStartup<end)yield return null;
         if(!story.IsGoalComplete(mode))throw new Exception("Remote tower test mode missing");
-        if(role=="host"){
+        if(!operates){
             Player.main.SetPosition(new Vector3(-207,49,-727));
             AccessTools.Method(typeof(Player),"OnPlayerPositionCheat").Invoke(Player.main,null);
             RadioTowerController loaded=null;
             end=Time.realtimeSinceStartup+50;
             while(!loaded && Time.realtimeSinceStartup<end){loaded=FindObjectOfType<RadioTowerController>();yield return null;}
-            if(!loaded)throw new Exception("Host did not stream tower");
+            if(!loaded)throw new Exception("Observer did not stream tower");
             yield return new WaitForSecondsRealtime(.5f);
             var fitted=(GameObject)AccessTools.Field(typeof(RadioTowerController),"insertedItem").GetValue(loaded);
-            if(!fitted.activeSelf)throw new Exception("Host arrived at empty override port");
+            if(!fitted.activeSelf)throw new Exception("Observer arrived at empty override port");
         }
         Signal(role+"-tower-verified");
         while(!Has("host-tower-verified") || !Has("guest-tower-verified"))yield return null;
