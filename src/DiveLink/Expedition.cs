@@ -78,12 +78,13 @@ namespace BelowZeroDive
                     if(branch!=null)AddFlags(new[]{branch.triggerIfTrue,branch.triggerIfFalse});
             if(m.itemGoalTracker && m.itemGoalTracker.goalData)AddFlags(m.itemGoalTracker.goalData.goals);
         }
-        static readonly HashSet<string> sanctuaryMilestones=new HashSet<string>(StringComparer.Ordinal){
+        static readonly HashSet<string> worldMilestones=new HashSet<string>(StringComparer.Ordinal){
+            StoryDevices.TowerModule,StoryDevices.TowerHacked,StoryDevices.Sample,StoryDevices.Treated,
             "Log_Cine_MeetAl_P3_MainChamber","Log_Cine_MeetAl_P5_Component","DisableSanctuaryForceField","PrecursorPartsCollected","BeginPrecursorNPCTransfer","OnFabricatePrecursorNPC","Log_Alan_BodyTerminal","Log_Alan_BodyScan_PostTransfer"
         };
         internal static bool SharedStoryGoal(string goal){
             var manager=Story.StoryGoalManager.main;
-            return manager && !string.IsNullOrEmpty(goal) && (sanctuaryMilestones.Contains(goal) || Active!=null && Active.storyFlags.Contains(goal) || goal==manager.alanDownloadedGoal ||
+            return manager && !string.IsNullOrEmpty(goal) && (worldMilestones.Contains(goal) || Active!=null && Active.storyFlags.Contains(goal) || goal==manager.alanDownloadedGoal ||
                 goal==manager.alanTransferedGoal || goal==(string)alanName.GetValue(manager));
         }
         static bool Valid(string word){
@@ -121,7 +122,7 @@ namespace BelowZeroDive
                 else if(key[0]=='F' || key[0]=='B')ApplyScan(key);
                 else if(key[0]=='S'){
                     var manager=Story.StoryGoalManager.main;string goal=key.Substring(1);
-                    if(manager && !manager.IsGoalComplete(goal))manager.OnGoalComplete(goal);
+                    if(manager && !manager.IsGoalComplete(goal)){manager.OnGoalComplete(goal);StoryDevices.AfterSharedGoal(goal);}
                 }
                 else if(key[0]=='E'){string page=key.Substring(1);if(!PDAEncyclopedia.ContainsEntry(page))PDAEncyclopedia.Add(page,false,false);}
                 else{var tech=(TechType)int.Parse(key,culture);if(!KnownTech.Contains(tech))KnownTech.Add(tech,false,false);}

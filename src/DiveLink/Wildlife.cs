@@ -85,20 +85,21 @@ namespace BelowZeroDive
             lastHit=Time.realtimeSinceStartup;
             health.TakeDamage(knife.damage,c.transform.position,knife.damageType,null);
         }
+        internal readonly WormView Worm;
         internal string Frame(){
-            if(!host)return (hits.Count==0?".":hits.Peek())+"~"+ReportPredator();
+            if(!host)return (hits.Count==0?".":hits.Peek())+"~"+ReportPredator()+"~"+Worm.Send();
             string death=".";
             if(deaths.Count>0){deathCursor=(deathCursor+1)%deaths.Count;death=deaths.ElementAt(deathCursor);}
-            return replied+"~"+Out()+"~"+death;
+            return replied+"~"+Out()+"~"+death+"~"+Worm.Send();
         }
         internal void Receive(string frame){
-            if(host){var message=frame.Split('~');ReceiveHit(message[0]);if(message.Length==2)ReadPredator(message[1]);return;}
-            var parts=frame.Split('~');if(parts.Length!=3)return;
+            if(host){var message=frame.Split('~');ReceiveHit(message[0]);if(message.Length>=2)ReadPredator(message[1]);if(message.Length==3)Worm.Receive(message[2]);return;}
+            var parts=frame.Split('~');if(parts.Length<3 || parts.Length>4)return;
             if(hits.Count>0 && hits.Peek().StartsWith(parts[0]+",",StringComparison.Ordinal))hits.Dequeue();
-            In(parts[1]);ApplyDeath(parts[2]);
+            In(parts[1]);ApplyDeath(parts[2]);if(parts.Length==4)Worm.Receive(parts[3]);
         }
         static readonly CultureInfo culture=CultureInfo.InvariantCulture;
-        internal Wildlife(bool host,DiveLink link,MonoBehaviour runner){this.host=host;this.link=link;
+        internal Wildlife(bool host,DiveLink link,MonoBehaviour runner){this.host=host;this.link=link;Worm=new WormView(link);
             if(host)runner.StartCoroutine(LoadKnives());
             foreach(var c in UnityEngine.Object.FindObjectsOfType<Creature>())Observe(c,true);
         }

@@ -148,6 +148,7 @@ namespace BelowZeroDive
             var cam=Camera.main;float best=float.MaxValue;
             foreach(var b in view.boxes)if(b.capacity>0 && Range(BoxPosition(b))<=25 && Pick(BoxPosition(b)+Vector3.up*.55f,.95f,cam,ref best))look=b.id;
             if(Together && Pick(Point(link.Remote)+Vector3.up*.4f,.75f,cam,ref best))look=link.PeerProfile;
+            if(Fleet.Active!=null && Fleet.Active.SeatKey()){consumedFrame=Time.frameCount;return;}
             if(look!=null&&Input.GetKeyDown(KeyCode.E))Open(look);
         }
         void Open(string target){
@@ -185,7 +186,7 @@ namespace BelowZeroDive
         }
         public void Draw(){
             if(!panel){
-                if(look!=null)GUI.Box(new Rect(Screen.width/2-110,Screen.height/2+38,220,26),look==link.PeerProfile?"E   Рюкзак напарника":"E   Открыть хранилище");
+                if(look!=null)GUI.Box(new Rect(Screen.width/2-110,Screen.height*.76f,220,26),look==link.PeerProfile?"E   Рюкзак напарника":"E   Открыть хранилище");
                 return;
             }
             bool friend=focus==link.PeerProfile;

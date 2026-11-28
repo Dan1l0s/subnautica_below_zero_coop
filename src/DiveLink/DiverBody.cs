@@ -12,6 +12,7 @@ namespace BelowZeroDive
         GameObject root;
         Transform[] rig, mirror;
         Quaternion[] targets;
+        Vector3[] offsets;
         byte[] packed;
         Player rigPlayer;
         SkinnedMeshRenderer[] clothes, remoteClothes;
@@ -32,22 +33,46 @@ namespace BelowZeroDive
             clothes=player.playerAnimator.GetComponentsInChildren<SkinnedMeshRenderer>(true)
                 .Where(r=>r.sharedMesh && r.name.StartsWith("female_",StringComparison.Ordinal))
                 .OrderBy(r=>r.name,StringComparer.Ordinal).Take(30).ToArray();
-            rig=skin.bones.Where(b=>b).Distinct().Take(96).ToArray();
-            packed=new byte[rig.Length*4];
+            // Animated parents outside the skin's bone list carry swimming pitch and seat offsets.
+            var ordered=new List<Transform>();
+            var seen=new HashSet<Transform>();
+            foreach(var renderer in clothes){
+                foreach(var bone in renderer.bones.Concat(new[]{renderer.rootBone,renderer.transform})){
+                    for(var t=bone;t && t!=player.transform && t.IsChildOf(player.transform);t=t.parent){
+                        if(!seen.Add(t))break;
+                        ordered.Add(t);
+                    }
+                }
+            }
+            rig=ordered.ToArray();
+            packed=new byte[4+rig.Length*10];
         }
         static byte Encode(float value){return (byte)Mathf.Clamp(Mathf.RoundToInt(value*127)+127,0,254);}
         static float Decode(byte b){return (b-127)/127f;}
+        static void WriteVectorComponent(byte[] target,int offset,float value){
+            ushort scaled=Mathf.FloatToHalf(value);
+            target[offset]=(byte)scaled;target[offset+1]=(byte)(scaled>>8);
+        }
+        static float ReadVectorComponent(byte[] data,int offset){float v=Mathf.HalfToFloat((ushort)(data[offset]|data[offset+1]<<8));return Mathf.Abs(v)<4096?v:0;}
+        static Quaternion ReadRotation(byte[] pose,int n){
+            return Quaternion.Normalize(new Quaternion(Decode(pose[n]),Decode(pose[n+1]),Decode(pose[n+2]),Decode(pose[n+3])));
+        }
+        static void WriteRotation(byte[] pose,int n,Quaternion q){
+            pose[n]=Encode(q.x);pose[n+1]=Encode(q.y);pose[n+2]=Encode(q.z);pose[n+3]=Encode(q.w);
+        }
         internal string Pose(Position peer){
             var p=Player.main;if(!p || !p.playerAnimator)return ".";
             if((p.transform.position-new Vector3(peer.X,peer.Y,peer.Z)).sqrMagnitude>180*180)return ".";
             FindRig(p);if(rig==null)return ".";
             int worn=0;
             for(int i=0;i<clothes.Length;i++)if(clothes[i].enabled && clothes[i].gameObject.activeInHierarchy)worn|=1<<i;
+            WriteRotation(packed,0,p.transform.rotation);
             for(int i=0;i<rig.Length;i++){
-                var q=rig[i].localRotation;int n=i*4;
-                packed[n]=Encode(q.x);packed[n+1]=Encode(q.y);packed[n+2]=Encode(q.z);packed[n+3]=Encode(q.w);
+                int n=4+i*10;var t=rig[i];var pos=t.localPosition;
+                WriteRotation(packed,n,t.localRotation);
+                WriteVectorComponent(packed,n+4,pos.x);WriteVectorComponent(packed,n+6,pos.y);WriteVectorComponent(packed,n+8,pos.z);
             }
-            return Mathf.RoundToInt(p.transform.eulerAngles.y).ToString(numbers)+","+worn.ToString(numbers)+","+Convert.ToBase64String(packed);
+            return "2,"+worn.ToString(numbers)+","+Convert.ToBase64String(packed);
         }
         Transform Bone(Transform from){
             if(!from||from==source.transform)return root.transform;
@@ -71,40 +96,46 @@ namespace BelowZeroDive
                 draw.localBounds=skin.localBounds;draw.updateWhenOffscreen=true;
                 for(int shape=0;shape<skin.sharedMesh.blendShapeCount;shape++)draw.SetBlendShapeWeight(shape,skin.GetBlendShapeWeight(shape));
             }
-            mirror=rig.Select(Bone).ToArray();targets=new Quaternion[mirror.Length];
+            mirror=rig.Select(Bone).ToArray();targets=new Quaternion[mirror.Length];offsets=new Vector3[mirror.Length];
         }
         internal void Read(string value,Position point){
             if(value=="dead"){Hide();return;}
-            int yaw,worn;var f=value.Split(',');
-            if(f.Length!=3 || !int.TryParse(f[0],out yaw) || !int.TryParse(f[1],out worn) || worn<0 || !Player.main || !Player.main.playerAnimator)return;
-            position=new Vector3(point.X,point.Y,point.Z);rotation=Quaternion.Euler(0,yaw,0);
+            int worn;var f=value.Split(',');
+            if(f.Length!=3 || f[0]!="2" || !int.TryParse(f[1],out worn) || worn<0 || !Player.main || !Player.main.playerAnimator)return;
+            position=new Vector3(point.X,point.Y,point.Z);
             float distance=(Player.main.transform.position-position).sqrMagnitude;
             if(Player.main.cinematicModeActive || distance>180*180 || distance<.5f){Hide();return;}
             FindRig(Player.main);if(rig==null || f[2].Length!=((packed.Length+2)/3)*4)return;
             byte[] pose;
             try{pose=Convert.FromBase64String(f[2]);}catch(FormatException){return;}
             if(pose.Length!=packed.Length)return;
+            rotation=ReadRotation(pose,0);
             if(!root)Build();
             if(worn!=appearance){
                 for(int i=0;i<remoteClothes.Length;i++)remoteClothes[i].enabled=(worn & (1<<i))!=0;
                 appearance=worn;
             }
             for(int i=0;i<targets.Length;i++){
-                int n=i*4;
-                targets[i]=Quaternion.Normalize(new Quaternion(Decode(pose[n]),Decode(pose[n+1]),Decode(pose[n+2]),Decode(pose[n+3])));
-                if(!received)mirror[i].localRotation=targets[i];
+                int n=4+i*10;
+                targets[i]=ReadRotation(pose,n);
+                offsets[i]=new Vector3(ReadVectorComponent(pose,n+4),ReadVectorComponent(pose,n+6),ReadVectorComponent(pose,n+8));
+                if(!received){mirror[i].localPosition=offsets[i];mirror[i].localRotation=targets[i];}
             }
             if(!received || (root.transform.position-position).sqrMagnitude>225)root.transform.SetPositionAndRotation(position,rotation);
             if(!root.activeSelf)root.SetActive(true);
 
             received=true;last=Time.realtimeSinceStartup;
         }
+        internal bool Visible {get{return received && root && root.activeInHierarchy && appearance!=0;}}
         void Hide(){received=false;if(root&&root.activeSelf)root.SetActive(false);}
         internal void Tick(){
             if(!received)return;
             if(!root||Time.realtimeSinceStartup-last>2){Hide();return;}
             float weight=1-Mathf.Exp(-Time.unscaledDeltaTime*18);
-            for(int i=0;i<mirror.Length;i++)mirror[i].localRotation=Quaternion.Slerp(mirror[i].localRotation,targets[i],weight);
+            for(int i=0;i<mirror.Length;i++){
+                mirror[i].localPosition=Vector3.Lerp(mirror[i].localPosition,offsets[i],weight);
+                mirror[i].localRotation=Quaternion.Slerp(mirror[i].localRotation,targets[i],weight);
+            }
             root.transform.SetPositionAndRotation(Vector3.Lerp(root.transform.position,position,weight),Quaternion.Slerp(root.transform.rotation,rotation,weight));
         }
         public void Dispose(){if(root)UnityEngine.Object.Destroy(root);bones.Clear();}

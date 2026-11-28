@@ -35,7 +35,7 @@ internal class Launcher : Form
     {c.Text=caption;c.SetBounds(x,y,w,h);Controls.Add(c);}
     public Launcher()
     {
-        Text="Dive Link 0.12  |  Below Zero";ClientSize=new Size(540,370);FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;StartPosition=FormStartPosition.CenterScreen;
+        Text="Dive Link 0.13  |  Below Zero";ClientSize=new Size(540,370);FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;StartPosition=FormStartPosition.CenterScreen;
         Font=new Font("Segoe UI",10);
         Add(new Label(),"Subnautica: Below Zero",20,14,490,26);
         Add(new Label(),"Папка игры",20,48,170,24);Add(game,Detect(),20,72,408,27);
@@ -48,7 +48,7 @@ internal class Launcher : Form
         host.Checked=true;
         var invite=new Button();Add(invite,"Скопировать адрес и код",20,218,240,35);invite.Click+=(s,e)=>Clipboard.SetText(address.Text+" "+code.Text);
         var play=new Button();Add(play,"Запустить Below Zero",267,218,253,35);
-        Add(info,"Загрузите мир. Наведитесь на шкаф или напарника и нажмите E.",20,274,500,85);
+        Add(info,"Для первого погружения создайте отдельный слот у каждого. Чтобы продолжить, оба загрузите свои прежние слоты.",20,274,500,85);
         play.Click+=(s,e)=>{
           try{
             IPAddress ip;if(!IPAddress.TryParse(address.Text.Trim(),out ip)||ip.AddressFamily!=AddressFamily.InterNetwork)throw new FormatException("Нужен IPv4-адрес хоста.");
@@ -57,7 +57,7 @@ internal class Launcher : Form
             Files.Deploy(game.Text);
             Files.WriteAtomic(Path.Combine(game.Text,"BepInEx","config","DiveLinkLaunch.txt"),System.Text.Encoding.UTF8.GetBytes((host.Checked?"host":"join")+"\n"+ip+"\n"+code.Text.Trim()));
             Process.Start(new ProcessStartInfo("steam://rungameid/848450"){UseShellExecute=true});
-            info.Text="Игра запускается через Steam. Загрузите мир. Для прямого соединения нужен доступ к UDP 28546 на ПК хоста.";
+            info.Text="Игра запускается через Steam. Загрузите свой кооперативный слот. Для прямого соединения нужен доступ к UDP 28546 на ПК хоста.";
           }catch(Exception ex){MessageBox.Show(ex.Message,Text);}
         };
     }

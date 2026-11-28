@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace BelowZeroDive
 {
-    [BepInPlugin("local.belowzero.divelink", "Dive Link", "0.12.0")]
+    [BepInPlugin("local.belowzero.divelink", "Dive Link", "0.13.0")]
     public sealed class DivePlugin : BaseUnityPlugin
     {
         DiveLink link;
@@ -15,11 +15,13 @@ namespace BelowZeroDive
         float nextTick;
         string address = "127.0.0.1", code = "", error = "";
         string hostCode; bool automatic; string[] launch;
-        void Awake() { new HarmonyLib.Harmony("local.belowzero.divelink.harvest").PatchAll(typeof(DivePlugin).Assembly);
+        void Awake() { Camera.onPreCull+=AlignCabinView;new HarmonyLib.Harmony("local.belowzero.divelink.harvest").PatchAll(typeof(DivePlugin).Assembly);
             string file=System.IO.Path.Combine(BepInEx.Paths.ConfigPath,"DiveLinkLaunch.txt");
             if(System.IO.File.Exists(file)){ launch=System.IO.File.ReadAllLines(file); System.IO.File.Delete(file); }
             Logger.LogInfo("Dive Link ready. Press F6 in a loaded world."); }
-        void LateUpdate(){if(body!=null)body.Tick();if(Fleet.Active!=null)Fleet.Active.FollowFloor();}
+        void AlignCabinView(Camera camera){if(Fleet.Active!=null && camera==MainCamera.camera)Fleet.Active.AlignPilot();}
+        void FixedUpdate(){if(Fleet.Active!=null)Fleet.Active.AlignPilot();}
+        void LateUpdate(){if(Wildlife.Active!=null)Wildlife.Active.Worm.Tick();if(body!=null)body.Tick();if(Fleet.Active!=null)Fleet.Active.FollowFloor();}
         void Update()
         {
             bool inWorld = Player.main != null;
@@ -46,8 +48,8 @@ namespace BelowZeroDive
             catch (SocketException e) { error = e.Message; menu = true; }
         }
 
-        void StopLink() {if(body!=null){body.Dispose();body=null;}Wildlife.Active=null;Expedition.Active=null;if(Construction.Active!=null){Construction.Active.Dispose();Construction.Active=null;}if(Fleet.Active!=null){Fleet.Active.Dispose();Fleet.Active=null;} if(SharedStation.Active!=null){SharedStation.Active.Dispose();SharedStation.Active=null;} Harvest.Active=null; if (link != null) link.Dispose(); link = null; }
-        void OnDestroy() { StopLink(); }
+        void StopLink() {if(body!=null){body.Dispose();body=null;}if(Wildlife.Active!=null)Wildlife.Active.Worm.Clear();Wildlife.Active=null;Expedition.Active=null;if(Construction.Active!=null){Construction.Active.Dispose();Construction.Active=null;}if(Fleet.Active!=null){Fleet.Active.Dispose();Fleet.Active=null;} if(SharedStation.Active!=null){SharedStation.Active.Dispose();SharedStation.Active=null;} Harvest.Active=null; if (link != null) link.Dispose(); link = null; }
+        void OnDestroy() { Camera.onPreCull-=AlignCabinView;StopLink(); }
         void OnGUI()
         {
             if (Player.main == null || Player.main.cinematicModeActive || (uGUI.main && uGUI.main.intro && uGUI.main.intro.showing)) return;
@@ -56,7 +58,7 @@ namespace BelowZeroDive
                 Position r = link.Remote;
                 Vector3 v = new Vector3(r.X, r.Y, r.Z);
                 Vector3 p = Camera.main.WorldToScreenPoint(v);
-                if (p.z > 0)
+                if (p.z > 0 && (body==null || !body.Visible || (Player.main.transform.position-v).sqrMagnitude>100))
                     GUI.Box(new Rect(p.x - 70, Screen.height - p.y - 12, 140, 25),
                         "Напарник  " + Vector3.Distance(Player.main.transform.position, v).ToString("0") + " м");
             }
@@ -64,7 +66,7 @@ namespace BelowZeroDive
             bool paused=IngameMenu.main!=null && IngameMenu.main.selected;
             if(!menu && !paused)return;
             GUILayout.BeginArea(new Rect(15, 60, 380, 295), GUI.skin.box);
-            GUILayout.Label("Dive Link 0.12");
+            GUILayout.Label("Dive Link 0.13");
             if (link == null)
             {
                 if (GUILayout.Button("Создать сессию")) StartLink(true);
