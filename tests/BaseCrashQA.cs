@@ -9,7 +9,9 @@ using BelowZeroDive;
 public partial class PairQA
 {
     IEnumerator LockerCraftTest(){
-        var recipes=new[]{TechType.Glass,TechType.CopperWire,TechType.TitaniumIngot,TechType.WiringKit,TechType.PlasteelIngot,TechType.EnameledGlass};
+        var recipes=(TechType[])AccessTools.Method(typeof(SharedStation),"Recipes").Invoke(null,null);
+        if(recipes.Length<=6 || Array.IndexOf(recipes,TechType.ComputerChip)<0)throw new Exception("Missing fabricator recipes");
+        Logger.LogInfo("Stock locker recipes: "+string.Join(",",recipes.Select(t=>t.ToString()).ToArray()));
         Base habitat=null;StorageContainer bin=null;PowerRelay relay=null;
         if(role=="host"){
             yield return CreateHabitat(created=>habitat=created);
@@ -21,19 +23,22 @@ public partial class PairQA
                 if(type==TechType.SmallLocker)bin=obj.GetComponentInChildren<StorageContainer>(true);
             }
             var source=new GameObject("QA fabricator supply").AddComponent<PowerSource>();source.transform.SetParent(habitat.transform,false);
-            source.maxPower=135;source.power=90;relay=habitat.GetComponent<PowerRelay>();relay.AddInboundPower(source);
+            source.maxPower=500;source.power=450;relay=habitat.GetComponent<PowerRelay>();relay.AddInboundPower(source);
             while(!relay.IsPowered())yield return null;
         }
+        while(!habitat){habitat=FindObjectsOfType<Base>().FirstOrDefault(b=>b.isPlaced && !b.isGhost && (b.transform.position-site).sqrMagnitude<400);yield return null;}
+        var sub=habitat.GetComponent<SubRoot>();
+        Player.main.SetCurrentSub(sub);
         foreach(var recipe in recipes){
             if(role=="host"){
                 KnownTech.Add(recipe,false,false);
                 // Add only missing ingredients, retaining products from earlier recipes in the same locker.
                 foreach(var ingredient in TechData.GetIngredients(recipe)){
-                    int present=View().items.Count(i=>i.kind==ingredient.techType.ToString() && i.owner.StartsWith("B"));
+                    int present=View().items.Count(i=>ItemData.Type(i.kind)==ingredient.techType.ToString() && i.owner=="B"+CargoStore.Id(bin.GetComponentInParent<Constructable>().GetComponent<UniqueIdentifier>().Id));
                     var asset=CraftData.GetPrefabForTechTypeAsync(ingredient.techType,false);yield return asset;
                     for(int i=present;i<ingredient.amount;i++){
                         var item=CraftData.InstantiateFromPrefab(asset.GetResult(),ingredient.techType,true).GetComponent<Pickupable>();
-                        item.Pickup(false);bin.container.AddItem(item);
+                        item.Pickup(false);if(bin.container.AddItem(item)==null)throw new Exception("Crafting fixture could not add "+item.GetTechType());
                     }
                 }
                 float before=relay.GetPower();Signal("fabricator-"+recipe);
@@ -46,13 +51,13 @@ public partial class PairQA
                         box=View().boxes.FirstOrDefault(v=>v.tech==(int)TechType.SmallLocker && v.fabricator);
                         if(box!=null){
                             available=View().items.Where(i=>i.owner=="B"+box.id).ToArray();
-                            if(TechData.GetIngredients(recipe).All(cost=>available.Count(i=>i.kind==cost.techType.ToString())>=cost.amount))break;
+                            if(TechData.GetIngredients(recipe).All(cost=>available.Count(i=>ItemData.Type(i.kind)==cost.techType.ToString())>=cost.amount))break;
                         }
                     }
                     yield return null;
                 }
                 Player.main.SetPosition(box.pos+Vector3.up);yield return new WaitForSecondsRealtime(.8f);
-                var selected=TechData.GetIngredients(recipe).SelectMany(cost=>available.Where(i=>i.kind==cost.techType.ToString())
+                var selected=TechData.GetIngredients(recipe).SelectMany(cost=>available.Where(i=>ItemData.Type(i.kind)==cost.techType.ToString())
                     .OrderBy(i=>i.id,StringComparer.Ordinal).Take(cost.amount)).ToArray();
                 var inputs=string.Join(":",selected.Select(i=>i.id+"."+i.version).ToArray());
                 var request=AccessTools.Method(typeof(SharedStation),"Request");
@@ -67,6 +72,7 @@ public partial class PairQA
                 Signal("guest-made-"+recipe);
             }
         }
+        Player.main.SetCurrentSub(null);
     }
     IEnumerator HullTest(){
         var habitat=FindObjectsOfType<Base>().First(b=>b.isPlaced && !b.isGhost && (b.transform.position-site).sqrMagnitude<400);
@@ -137,7 +143,7 @@ public partial class PairQA
             var copper=CraftData.GetPrefabForTechTypeAsync(TechType.Copper,false);yield return copper;
             for(int i=0;i<2;i++){
                 var item=CraftData.InstantiateFromPrefab(copper.GetResult(),TechType.Copper,true).GetComponent<Pickupable>();
-                item.Pickup(false);bin.container.AddItem(item);
+                item.Pickup(false);if(bin.container.AddItem(item)==null)throw new Exception("Crafting fixture could not add "+item.GetTechType());
             }
             while(!Has("guest-withdrew-wire"))yield return null;
             if(Math.Abs(relay.GetPower()-85)>.1f)throw new Exception("Wrong charge before cut");
@@ -157,12 +163,12 @@ public partial class PairQA
         while(!Has("host-verified-craft"))yield return null;
     }
     IEnumerator BaseCrash(string phase){
-        if(role=="host" && phase=="new"){
+        if(role=="host" && phase=="reload"){
             Base b=null;yield return CreateHabitat(v=>b=v);
             File.WriteAllText(Path.Combine(signals,"habitat-id"),b.GetComponent<UniqueIdentifier>().Id);
         }
         Base habitat=null;
-        while(!habitat){habitat=FindObjectsOfType<Base>().FirstOrDefault(b=>b.isPlaced&&!b.isGhost&&(b.transform.position-site).sqrMagnitude<400);yield return null;}
+        while(phase!="new" && !habitat){habitat=FindObjectsOfType<Base>().FirstOrDefault(b=>b.isPlaced&&!b.isGhost&&(b.transform.position-site).sqrMagnitude<400);yield return null;}
         if(phase=="after-removal"){
             var raw=File.ReadAllText(Path.Combine(signals,"guest-locker-id"));
             while(View()==null || View().removed==null || Array.IndexOf(View().removed,raw)<0 ||
@@ -193,6 +199,28 @@ public partial class PairQA
             var image=new Texture2D(2,2);yield return SaveLoadManager.main.SaveToTemporaryStorageAsync(image);
             Destroy(image);yield return SaveLoadManager.main.SaveToDeepStorageAsync();
             Signal(role+"-pass");Application.Quit();yield break;
+        }
+        if(phase=="reload" && role=="host")Signal("host-reload-berth");
+        // Keep a separate native mineral in the rollback so a lost inventory save must replay its delivery.
+        var saltPrefab=CraftData.GetPrefabForTechTypeAsync(TechType.Salt,false);yield return saltPrefab;
+        var saltObj=Instantiate(saltPrefab.GetResult(),site+Vector3.forward*2,Quaternion.identity);
+        var salt=saltObj.GetComponent<Pickupable>();var rigid=saltObj.GetComponent<Rigidbody>();
+        if(rigid)rigid.isKinematic=true;
+        Player.main.SetPosition(saltObj.transform.position+Vector3.up);
+        yield return new WaitForSecondsRealtime(2);
+        if(phase=="reload"){
+            Signal(role+"-salt-loaded");
+            while(!Has("host-salt-loaded") || !Has("guest-salt-loaded"))yield return null;
+            if(role=="guest"){
+                salt.OnHandClick(Player.main.GetComponent<GUIHand>());
+                while(Inventory.main.container.GetCount(TechType.Salt)!=1)yield return null;
+                Signal("guest-salt-in-native-backpack");
+            }else while(!Has("guest-salt-in-native-backpack"))yield return null;
+        }else{
+            if(role=="guest")while(Inventory.main.container.GetCount(TechType.Salt)<1)yield return null;
+            while(saltObj.activeSelf)yield return null;
+            if(Inventory.main.container.GetCount(TechType.Salt)!=(role=="guest"?1:0))throw new Exception("Rollback duplicated salt");
+            Signal(role+"-salt-rollback");
         }
         var pos=habitat.GetComponent<SubRoot>().modulesRoot.position+Vector3.right;
         Player.main.SetPosition(pos+Vector3.up);

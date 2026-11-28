@@ -22,6 +22,17 @@ class Tests {
       Check(!db.Move(item,"Quartz","-",box,0),"replayed native import rejected");
       bool locked=false;try{using(var b=new CargoStore(root)){} }catch(IOException){locked=true;}Check(locked,"second writer excluded");
     }
+    string path=Path.Combine(root,"harvest.log"),legacy="Quartz:1:2:3",fresh="Gold:4:5:6";
+    string ticket=Guid.NewGuid().ToString("N"),recipient=Guid.NewGuid().ToString("N");
+    File.WriteAllText(path,legacy+"|"+ticket+"\n");
+    var harvest=new HarvestLedger(path);
+    Check(harvest.Claim(fresh,ticket,recipient),"durable harvest grant with recipient");
+    Check(HarvestLedger.ValidKey("RockLimestoneChunk.Copper:1:2:3") && !HarvestLedger.ValidKey("RockUnknown.Copper:1:2:3"),"outcrop grant has a distinct durable identity");
+    File.AppendAllText(path,"Titanium:7:8:");
+    harvest=new HarvestLedger(path);
+    Check(harvest.Owner(legacy)==ticket && harvest.Recipients[fresh]==recipient &&
+        !harvest.Claim(fresh,Guid.NewGuid().ToString("N"),recipient) && harvest.Entries.Count==2,
+        "legacy claim and grant survived interrupted append; duplicate rejected");
     foreach(string cut in new[]{"before","after"}){
       var start=new ProcessStartInfo(typeof(Tests).Assembly.Location,cut+" \""+root+"\""){UseShellExecute=false,RedirectStandardOutput=true,CreateNoWindow=true};
       using(var proc=Process.Start(start)){if(proc.StandardOutput.ReadLine()!="barrier")throw new Exception("child");proc.Kill();proc.WaitForExit();}

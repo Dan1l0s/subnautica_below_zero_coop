@@ -1,5 +1,6 @@
-﻿param([Parameter(Mandatory)][string]$GameDirectory,[switch]$Pair,[switch]$OtherVehicles,[switch]$Recovery,[switch]$BaseRecovery,[switch]$Expedition,[switch]$Catalog,[switch]$ExistingBuild,[switch]$LinkNoise,[switch]$Visible,[int]$TimeoutSeconds=150)
+param([Parameter(Mandatory)][string]$GameDirectory,[switch]$Pair,[switch]$OtherVehicles,[switch]$Recovery,[switch]$BaseRecovery,[switch]$Expedition,[switch]$Catalog,[switch]$ExistingBuild,[switch]$LinkNoise,[switch]$Visible,[switch]$Record,[switch]$Journey,[switch]$Landing,[switch]$Trail,[switch]$Traverse,[switch]$Predator,[switch]$Sanctuary,[switch]$Outcrop,[int]$TimeoutSeconds=150)
 $ErrorActionPreference='Stop'
+if($Record -or $Journey -or $Landing -or $Trail -or $Traverse -or $Predator -or $Sanctuary -or $Outcrop){$Pair=$true}
 if($BaseRecovery){$Recovery=$true}
 if($OtherVehicles -or $Recovery -or $Expedition -or $LinkNoise){$Pair=$true}
 $repo=Split-Path $PSScriptRoot -Parent
@@ -47,6 +48,16 @@ function Set-TestWindow($job){
     }
 }
 try{
+    $probe=[Net.Sockets.UdpClient]::new(0)
+    try{$env:DIVELINK_QA_PORT=[string]$probe.Client.LocalEndPoint.Port}finally{$probe.Dispose()}
+    if($Record){$env:DIVELINK_QA_RECORD="1";$env:DIVELINK_QA_WIDTH="800";$env:DIVELINK_QA_HEIGHT="450"}
+    if($Outcrop){$env:DIVELINK_QA_OUTCROP="1"}
+    if($Sanctuary){$env:DIVELINK_QA_SANCTUARY="1"}
+    if($Predator){$env:DIVELINK_QA_PREDATOR="1"}
+    if($Traverse){$env:DIVELINK_QA_TRAVERSE="1"}
+    if($Trail){$env:DIVELINK_QA_TRAIL="1"}
+    if($Landing){$env:DIVELINK_QA_LANDING="1"}
+    if($Journey){$env:DIVELINK_QA_JOURNEY="1"}
     if($BaseRecovery){$env:DIVELINK_QA_BASE="1"}
     if($Recovery){$env:DIVELINK_QA_RECOVERY="new"}
     if($LinkNoise){$env:DIVELINK_QA_NOISE="1"}
@@ -58,7 +69,7 @@ try{
     foreach($role in $roles){
         if($role -eq 'guest'){
             $startLimit=[DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
-            while(!(Test-Path "$test/host-ready")){
+            while(!(Test-Path (Join-Path $test $(if($Landing -or $Sanctuary){"host-menu"}else{"host-ready"})))){
                 if($jobs[0].proc.HasExited -or [DateTime]::UtcNow -ge $startLimit){throw "Host failed to load: $test"}
                 Set-TestWindow $jobs[0]
                 Start-Sleep -Milliseconds 500
@@ -77,7 +88,7 @@ try{
             $mode=if($role -eq 'host'){'host'}else{'join'}
             [IO.File]::WriteAllLines("$dir/BepInEx/config/DiveLinkLaunch.txt",@($mode,'127.0.0.1',$sessionCode))
         }else{Copy-Item "$compiled/GameQA.dll" "$dir/BepInEx/plugins/"}
-        $display=if($Visible){"-screen-fullscreen 0 -screen-width $width -screen-height $height"}else{"-batchmode -nographics -noaudio"}
+        $display=if($Record){"-screen-fullscreen 0 -screen-width 800 -screen-height 450"}elseif($Visible){"-screen-fullscreen 0 -screen-width $width -screen-height $height"}else{"-batchmode -nographics -noaudio"}
         $style=if($Visible){'Normal'}else{'Hidden'}
         $proc=Start-Process "$dir/SubnauticaZero.exe" -ArgumentList "$display -job-worker-count 4 -logFile $tag.log" -WorkingDirectory $dir -WindowStyle $style -PassThru
         $jobs+=@{proc=$proc;dir=$dir;role=$role}
@@ -113,5 +124,5 @@ try{
     foreach($p in Get-CimInstance Win32_Process -Filter "Name='SubnauticaZero.exe'"){
         if($p.ExecutablePath -in $expected -and $p.CommandLine.Contains($tag)){Stop-Process -Id $p.ProcessId -Force}
     }
-    Remove-Item Env:DIVELINK_QA_ROLE,Env:DIVELINK_QA_SIGNALS,Env:DIVELINK_QA_WIDTH,Env:DIVELINK_QA_HEIGHT,Env:DIVELINK_QA_VEHICLES,Env:DIVELINK_QA_RECOVERY,Env:DIVELINK_QA_BASE,Env:DIVELINK_QA_EXPEDITION,Env:DIVELINK_QA_CATALOG,Env:DIVELINK_QA_NOISE -ErrorAction SilentlyContinue
+    Remove-Item Env:DIVELINK_QA_PORT,Env:DIVELINK_QA_RECORD,Env:DIVELINK_QA_JOURNEY,Env:DIVELINK_QA_LANDING,Env:DIVELINK_QA_TRAIL,Env:DIVELINK_QA_TRAVERSE,Env:DIVELINK_QA_PREDATOR,Env:DIVELINK_QA_SANCTUARY,Env:DIVELINK_QA_OUTCROP,Env:DIVELINK_QA_ROLE,Env:DIVELINK_QA_SIGNALS,Env:DIVELINK_QA_WIDTH,Env:DIVELINK_QA_HEIGHT,Env:DIVELINK_QA_VEHICLES,Env:DIVELINK_QA_RECOVERY,Env:DIVELINK_QA_BASE,Env:DIVELINK_QA_EXPEDITION,Env:DIVELINK_QA_CATALOG,Env:DIVELINK_QA_NOISE -ErrorAction SilentlyContinue
 }
