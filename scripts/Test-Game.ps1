@@ -1,6 +1,6 @@
 param([Parameter(Mandatory)][string]$GameDirectory,[switch]$Pair,[switch]$Soak,[switch]$FurnitureAudit,[switch]$BayAudit,[switch]$FleetBuilds,[switch]$OtherVehicles,[switch]$Recovery,[switch]$BaseRecovery,[switch]$Expedition,[switch]$Catalog,[switch]$ExistingBuild,[switch]$LinkNoise,[switch]$Visible,[switch]$Rendering,[switch]$Record,[switch]$Campaign,[switch]$PartnerFilm,[switch]$Coast,[switch]$Handling,[switch]$Chair,[switch]$Fruit,[switch]$GroundItems,[switch]$Bed,[switch]$Respawn,[switch]$Transfer,[switch]$Architect,[switch]$Research,[switch]$Journey,[switch]$Landing,[switch]$Trail,[switch]$Spires,[switch]$WormHit,[switch]$WormPair,[switch]$Tower,[switch]$Frozen,[switch]$Gate,[switch]$Credits,[switch]$Caches,[switch]$Traverse,[switch]$Predator,[switch]$Sanctuary,[switch]$Outcrop,[int]$TimeoutSeconds=150)
 $ErrorActionPreference='Stop'
-if($Campaign){$Pair=$true;$Landing=$true;$Transfer=$true;$Credits=$true}
+if($Campaign){$Pair=$true;$Landing=$true;$Transfer=$true;$Credits=$true;if(!$PSBoundParameters.ContainsKey('TimeoutSeconds')){$TimeoutSeconds=1800}}
 if($PartnerFilm){$Pair=$true;$Record=$true}
 if($WormHit){$WormPair=$true}
 if($WormPair){$Spires=$true}

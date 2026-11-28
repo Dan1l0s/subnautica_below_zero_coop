@@ -205,15 +205,17 @@ public partial class PairQA {
             if(!story.IsGoalComplete(shared))throw new Exception("Remote frozen leviathan treatment missing: "+shared);
         }
         var cave=new Vector3(-1619,29,-763);
-        Player.main.SetPosition(cave);
-        AccessTools.Method(typeof(Player),"OnPlayerPositionCheat").Invoke(Player.main,null);
+        ReturnToWater(cave);
         FrozenCreatureController leviathan=null;
         float limit=Time.realtimeSinceStartup+65;
         while(!leviathan && Time.realtimeSinceStartup<limit){
             leviathan=FindObjectOfType<FrozenCreatureController>();
-            if(!leviathan)yield return new WaitForSecondsRealtime(.3f);
+            if(!leviathan){
+                if(Vector3.Distance(Player.main.transform.position,cave)>4)Player.main.SetPosition(cave);
+                yield return new WaitForSecondsRealtime(.3f);
+            }
         }
-        if(!leviathan)throw new Exception("Frozen leviathan not streamed at "+cave);
+        if(!leviathan)throw new Exception("Frozen leviathan not streamed at "+cave+" player="+Player.main.transform.position+" hp="+Player.main.liveMixin.health+" loading="+SaveLoadManager.main.isLoading);
         var key=(string)AccessTools.Field(typeof(FrozenCreatureController),"healingStoryGoal").GetValue(leviathan);
         var pustule=(GameObject)AccessTools.Field(typeof(FrozenCreatureController),"pustuleCollision").GetValue(leviathan);
         if(role=="guest"){
@@ -382,7 +384,17 @@ public partial class PairQA {
             File.WriteAllText(Path.Combine(signals,"spires-worm.txt"),"trigger="+encounter.name+" position="+Player.main.transform.position+" animation="+animation+" hunting="+worm.IsInHuntMode()+" HP="+beforeHit+"/"+Player.main.liveMixin.health);
             if(!animation)throw new Exception("Native worm did not enter animated encounter");
         }else{
-            ReturnToWater(new Vector3(site.x,0,site.z));
+            if(wormPair)ReturnToWater(new Vector3(site.x,0,site.z));
+            else{
+                yield return EquipDiveTank();
+                ReturnToWater(new Vector3(1020,-160,-850));
+                yield return new WaitForSecondsRealtime(4);
+                var h=new Harmony("local.divelink.spires.easternswim");
+                var move=AccessTools.Method(typeof(PlayerMotor),"Update");
+                h.Patch(move,postfix:new HarmonyMethod(typeof(PairQA),"Swim"));
+                try{yield return SwimLeg("eastern-water");}finally{swimming=false;h.Unpatch(move,HarmonyPatchType.Postfix,h.Id);}
+                if(!Player.main.IsUnderwaterForSwimming())throw new Exception("Eastern swim left water");
+            }
             while(!Has("guest-on-spires"))yield return null;
         }
         if(wormPair && role=="host"){
