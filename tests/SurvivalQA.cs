@@ -153,6 +153,94 @@ public partial class PairQA {
         }
         while(!Has("guest-compared-native-population"))yield return null;
     }
+    IEnumerator QuartzDropTrip(){
+        yield return EquipDiveTank();
+        yield return AwaitLoot(()=>Has("host-ready") && Has("guest-ready"),"two divers",120);
+        var origin=new Vector3(45,-6,-75);
+        ReturnToWater(origin+Vector3.right*(role=="host"?-1.6f:1.6f));
+        var prefab=CraftData.GetPrefabForTechTypeAsync(TechType.Quartz,false);yield return prefab;
+        int initial=Quartz();
+        if(role=="host"){
+            var q=CraftData.InstantiateFromPrefab(prefab.GetResult(),TechType.Quartz,true).GetComponent<Pickupable>();
+            q.Pickup(false);Inventory.main.container.AddItem(q);
+        }
+        var drop=AccessTools.Method(typeof(Inventory),"InternalDropItem");
+        var state=AccessTools.Field(typeof(LooseCargo),"state");
+        foreach(string sender in new[]{"host","guest"}){
+            bool throwing=role==sender;
+            ReturnToWater(origin+Vector3.right*(throwing?-1.6f:1.6f));
+            MainCameraControl.main.LookAt(origin+Vector3.forward*5);
+            yield return new WaitForSecondsRealtime(.8f);
+            Signal(role+"-watch-"+sender);
+            yield return AwaitLoot(()=>Has("host-watch-"+sender) && Has("guest-watch-"+sender),"ready for throw");
+            if(throwing){
+                if(Quartz()!=initial+1)throw new Exception("Missing quartz before throw");
+                var item=Inventory.main.container.GetItems(TechType.Quartz).Last().item;
+                var id=CargoStore.Id(item.GetComponent<UniqueIdentifier>().Id);
+                if(!(bool)drop.Invoke(Inventory.main,new object[]{item,true,false}))throw new Exception("Native drop rejected");
+                File.WriteAllText(Path.Combine(signals,sender+"-throw-id"),id);
+            }
+            yield return AwaitLoot(()=>Has(sender+"-throw-id"),"drop identity");
+            string wanted=File.ReadAllText(Path.Combine(signals,sender+"-throw-id"));
+            Func<LooseCargo[]> visible=()=>FindObjectsOfType<LooseCargo>().Where(c=>((ItemView)state.GetValue(c)).id==wanted).ToArray();
+            yield return AwaitLoot(()=>visible().Length==1,"one visible quartz");
+            var target=visible()[0];
+            Signal(role+"-visible-"+sender);
+            yield return AwaitLoot(()=>Has("host-visible-"+sender) && Has("guest-visible-"+sender),"both observe sinking");
+            var trace=new System.Collections.Generic.List<string>();
+            var start=Time.realtimeSinceStartup;var first=target.transform.position;var prev=first;float maxStep=0,up=0;
+            var reference=throwing && role=="host"?CraftData.InstantiateFromPrefab(prefab.GetResult(),TechType.Quartz,true).GetComponent<Pickupable>():null;
+            if(reference){
+                reference.Pickup(false);
+                reference.Drop(first+Vector3.forward*2,Vector3.zero,true);
+            }
+            float referenceY=reference?reference.transform.position.y:0;
+            while(Time.realtimeSinceStartup-start<2.5f){
+                if(!target)throw new Exception("Falling quartz vanished");
+                var v=target.transform.position;
+                trace.Add(string.Format(System.Globalization.CultureInfo.InvariantCulture,"{0},{1:F4},{2:F4},{3:F4}",DateTime.UtcNow.Ticks,v.x,v.y,v.z));
+                maxStep=Mathf.Max(maxStep,Vector3.Distance(prev,v));up+=Mathf.Max(0,v.y-prev.y);prev=v;
+                yield return null;
+            }
+            File.WriteAllLines(Path.Combine(signals,role+"-"+sender+"-trajectory.csv"),trace.ToArray());
+            float fall=first.y-prev.y;
+            File.WriteAllText(Path.Combine(signals,role+"-"+sender+"-motion"),"fall="+fall+" maxStep="+maxStep+" upward="+up+
+                (reference?" nativeFall="+(referenceY-reference.transform.position.y):""));
+            if(reference){
+                float nativeFall=referenceY-reference.transform.position.y;
+                Destroy(reference.gameObject);
+                if(nativeFall<.5f)throw new Exception("Native control did not sink in open water");
+                File.WriteAllText(Path.Combine(signals,"native-quartz-depth"),nativeFall.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
+            yield return AwaitLoot(()=>Has("native-quartz-depth"),"native reference");
+            float nativeDistance=float.Parse(File.ReadAllText(Path.Combine(signals,"native-quartz-depth")),System.Globalization.CultureInfo.InvariantCulture);
+            if(Mathf.Abs(fall-nativeDistance)>nativeDistance*.25f)throw new Exception("Fall differs from native control: "+fall+" vs "+nativeDistance);
+            if(fall<.20f || maxStep>.5f || up>.20f)throw new Exception("Quartz trajectory failed: "+fall+" / "+maxStep+" / "+up);
+            if(Quartz()!=initial)throw new Exception("Inventory retained a copy during drop");
+            Signal(role+"-tracked-"+sender);
+            yield return AwaitLoot(()=>Has("host-tracked-"+sender) && Has("guest-tracked-"+sender),"both measured");
+            if(!throwing){
+                var hand=Player.main.GetComponent<GUIHand>();
+                float end=Time.realtimeSinceStartup+12;bool clicked=false;
+                while(target && !clicked && Time.realtimeSinceStartup<end){
+                    Player.main.SetPosition(target.transform.position+Vector3.back*1.2f);
+                    MainCameraControl.main.LookAt(target.transform.position);
+                    yield return null;
+                    var aimed=hand.GetActiveTarget();
+                    if(aimed && aimed.GetComponentInParent<LooseCargo>()==target){
+                        target.OnHandClick(hand);target.OnHandClick(hand);clicked=true;
+                    }
+                }
+                if(!clicked)throw new Exception("Could not target falling quartz with native hand");
+            }
+            yield return AwaitLoot(()=>visible().Length==0 && Quartz()==initial+(throwing?0:1),"one owner after pickup",25);
+            yield return new WaitForSecondsRealtime(2);
+            if(visible().Length!=0 || Quartz()!=initial+(throwing?0:1))throw new Exception("Duplicate after repeat pickup");
+            Signal(role+"-claimed-"+sender);
+            yield return AwaitLoot(()=>Has("host-claimed-"+sender) && Has("guest-claimed-"+sender),"one pickup both sides");
+        }
+        Signal(role+"-pass");
+    }
     IEnumerator GroundItems(){
         yield return EquipDiveTank();
         while(!Has("host-ready")||!Has("guest-ready"))yield return null;

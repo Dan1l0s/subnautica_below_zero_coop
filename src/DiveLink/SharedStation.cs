@@ -29,6 +29,7 @@ namespace BelowZeroDive
         public bool Quarantined(Pickupable p){return !cleaning && Imported(p);}
         Vector2 scroll;float scanAt;
         public SharedStation(DiveLink link,bool host,string slot,MonoBehaviour runner){
+            if(host)link.GroundOut=GroundFrame;else link.GroundIn=ReadGround;
             this.link=link;driver=runner;slotName=slot;
             string root=Path.Combine(BepInEx.Paths.ConfigPath,"DiveLink");Directory.CreateDirectory(root);
             string profile=Path.Combine(root,"diver.id");
@@ -63,13 +64,17 @@ namespace BelowZeroDive
         static string Bag(string id){return "P"+id;}
         static string Box(string id){return "B"+id;}
         public string WorldId {get{return store!=null?store.World:(view==null?null:view.world);}}
+        float nextLoose;
         public void Update(){
             if(BagPending){try{BeginResume();}catch(Exception e){Fail(e);}return;}
             Interaction();
-            if(fault||Time.realtimeSinceStartup<scanAt||Inventory.main==null)return;
-            scanAt=Time.realtimeSinceStartup+2f;
+            if(fault || Inventory.main==null)return;
             try{
-                Deliver();PublishBackpack();CaptureBag();UpdateLoose();
+                float now=Time.realtimeSinceStartup;
+                if(now>=nextLoose){nextLoose=now+.12f;UpdateLoose();}
+                if(now<scanAt)return;
+                scanAt=now+2f;
+                Deliver();PublishBackpack();CaptureBag();
                 if(store!=null)Scan();
                 else {
                     Clean(Inventory.main.container,false,"",0);

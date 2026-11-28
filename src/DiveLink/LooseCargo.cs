@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.Globalization;
 using HarmonyLib;
 using UnityEngine;
 
@@ -31,11 +32,9 @@ namespace BelowZeroDive
             if(id==null || Imported(item))return false;
             var state=EquipmentState.Capture(item);if(!ItemData.Valid(state))return true;
             var camera=MainCameraControl.main.transform;
-            var p=center?Player.main.playerController.GetPlayerCenterPosition():camera.position+camera.forward;
-            var bytes=new Guid(id).ToByteArray();
-            p+=new Vector3((bytes[0]/255f-.5f)*.5f,0,(bytes[1]/255f-.5f)*.5f);
-            p=SafeDrop(camera.position,p);
-            var owner=DropAt(p);
+            var p=center?Player.main.playerController.GetPlayerCenterPosition():
+                Inventory.RayCast(camera.position,camera.forward,10f,.75f,1.5f);
+            var owner=DropAt(center?p:SafeDrop(camera.position,p));
             try{
                 if(store!=null){
                     if(!store.Move(id,state,"-",owner,0))return false;
@@ -77,22 +76,32 @@ namespace BelowZeroDive
             return desired;
         }
         int fallingCursor;
-        string GroundFrame(){
-            if(store==null || !link.Visible || loose.Count==0)return ".";
+        struct PendingPose { internal string[] fields;internal int seq;internal float received; }
+        readonly Dictionary<string,PendingPose> pendingPose=new Dictionary<string,PendingPose>();
+        IEnumerable<string> GroundFrame(){
+            if(store==null || !link.Visible || loose.Count==0)yield break;
             var all=loose.Values.Where(c=>c && (c.transform.position-Point(link.Remote)).sqrMagnitude<10000).ToArray();
-            var fields=new List<string>();
-            for(int i=0;i<Math.Min(8,all.Length);i++){
+            int count=Math.Min(8,all.Length);
+            for(int i=0;i<count;i++){
                 var c=all[(fallingCursor+i)%all.Length];
-                fields.Add(c.state.id+","+DropAt(c.transform.position));
+                yield return c.MotionFrame();
             }
-            if(all.Length>0)fallingCursor=(fallingCursor+fields.Count)%all.Length;
-            return string.Join("|",fields.ToArray());
+            if(all.Length>0)fallingCursor=(fallingCursor+count)%all.Length;
         }
-        void ReadGround(string frame){
+        void ReadGround(string frame,int seq){
             if(store!=null)return;
             foreach(var record in frame.Split('|')){
                 var f=record.Split(',');LooseCargo c;
-                if(f.Length==2 && CargoStore.DropOwner(f[1]) && loose.TryGetValue(f[0],out c) && c)c.Follow(DropPosition(f[1]));
+                if(f.Length!=12 || !CargoStore.Identifier(f[0]))continue;
+                if(loose.TryGetValue(f[0],out c) && c){c.ReadMotion(f,seq,false);continue;}
+                PendingPose previous;
+                if(pendingPose.TryGetValue(f[0],out previous) && previous.seq>=seq)continue;
+                if(pendingPose.Count>=128){
+                    float cutoff=Time.realtimeSinceStartup-1f;
+                    foreach(var key in pendingPose.Where(pair=>pair.Value.received<cutoff).Select(pair=>pair.Key).ToArray())pendingPose.Remove(key);
+                    if(pendingPose.Count>=128)continue;
+                }
+                pendingPose[f[0]]=new PendingPose{fields=f,seq=seq,received=Time.realtimeSinceStartup};
             }
         }
         void UpdateLoose(){
@@ -125,19 +134,26 @@ namespace BelowZeroDive
                 var task=CraftData.GetPrefabForTechTypeAsync(tech,false);yield return task;
                 if(disposed || view==null || !view.items.Any(e=>e.id==entry.id && e.owner==entry.owner) || !task.GetResult())yield break;
                 var prefab=task.GetResult();var root=new GameObject("Dive Link "+tech);
+                // WorldForces registers in OnEnable only when its rigidbody has been assigned.
+                root.SetActive(false);
+                root.layer=prefab.layer;
                 root.transform.position=point;
                 var cargo=root.AddComponent<LooseCargo>();cargo.state=entry;cargo.kind=tech;
                 cargo.CreateModel(prefab);
-                root.AddComponent<SphereCollider>().radius=.19f;
-                cargo.Body=root.AddComponent<Rigidbody>();
-                cargo.Body.drag=4f;cargo.Body.angularDrag=2f;
-                cargo.Body.collisionDetectionMode=CollisionDetectionMode.ContinuousDynamic;
-                cargo.Body.interpolation=RigidbodyInterpolation.Interpolate;
+                cargo.CreatePhysics(prefab);
+                var pickup=prefab.GetComponent<Pickupable>();
+                if(store!=null && pickup && pickup.randomizeRotationWhenDropped)root.transform.rotation=UnityEngine.Random.rotation;
+                PendingPose pose;
+                if(pendingPose.TryGetValue(entry.id,out pose)){
+                    pendingPose.Remove(entry.id);
+                    if(Time.realtimeSinceStartup-pose.received<.5f)cargo.ReadMotion(pose.fields,pose.seq,true);
+                }
+                root.SetActive(true);
                 loose.Add(entry.id,cargo);
             }finally{loadingLoose.Remove(entry.id);}
         }
         void ClearLoose(){
-            disposed=true;
+            disposed=true;link.GroundIn=null;link.GroundOut=null;pendingPose.Clear();
             foreach(var cargo in loose.Values)if(cargo)UnityEngine.Object.Destroy(cargo.gameObject);
             loose.Clear();
         }
@@ -145,7 +161,98 @@ namespace BelowZeroDive
     public sealed class LooseCargo:HandTarget,IHandTarget
     {
         internal Rigidbody Body;
-        internal void Follow(Vector3 position){SharedDropMotion.Follow(Body,position);}
+        float received;
+        Vector3 target,velocity;
+        Quaternion facing;
+        WorldForces forces;
+        float sent,minOffset=float.PositiveInfinity;
+        bool following;
+        internal string MotionFrame(){
+            var p=Body.position;var v=Body.velocity;var q=Body.rotation;
+            return string.Format(CultureInfo.InvariantCulture,"{0},{1:F3},{2:F3},{3:F3},{4:F3},{5:F3},{6:F3},{7:F4},{8:F4},{9:F4},{10:F4},{11:R}",
+                state.id,p.x,p.y,p.z,v.x,v.y,v.z,q.x,q.y,q.z,q.w,Time.realtimeSinceStartup);
+        }
+        int sequence=-1;
+        internal void ReadMotion(string[] fields,int seq,bool beforeDisplay){
+            if(seq<=sequence)return;
+            var values=new float[10];
+            for(int i=0;i<values.Length;i++){
+                if(!float.TryParse(fields[i+1],NumberStyles.Float,CultureInfo.InvariantCulture,out values[i]) || !(Math.Abs(values[i])<100000))return;
+            }
+            float sampleTime;
+            if(!float.TryParse(fields[11],NumberStyles.Float,CultureInfo.InvariantCulture,out sampleTime) || !(sampleTime>=0 && sampleTime<1e9f))return;
+            target=new Vector3(values[0],values[1],values[2]);velocity=Vector3.ClampMagnitude(new Vector3(values[3],values[4],values[5]),25);
+            facing=new Quaternion(values[6],values[7],values[8],values[9]);
+            if(Math.Abs(Quaternion.Dot(facing,facing)-1)>.01f)return;
+            sequence=seq;
+            if(beforeDisplay){transform.SetPositionAndRotation(target,facing);Body.position=target;Body.rotation=facing;}
+            if(!following){
+                Body.collisionDetectionMode=CollisionDetectionMode.ContinuousSpeculative;
+                if(forces)forces.enabled=false;
+                Body.isKinematic=true;Body.interpolation=RigidbodyInterpolation.None;following=true;
+                minOffset=float.PositiveInfinity;
+            }
+            received=Time.realtimeSinceStartup;sent=sampleTime;
+            minOffset=Mathf.Min(minOffset,received-sent);
+        }
+        void LateUpdate(){
+            if(!following || !Body)return;
+            float age=Time.realtimeSinceStartup-received;
+            if(age>2){
+                Body.isKinematic=false;Body.interpolation=RigidbodyInterpolation.Interpolate;
+                if(forces)forces.enabled=true;
+                Body.velocity=velocity;following=false;return;
+            }
+            float step=Mathf.Min(Time.unscaledDeltaTime,.1f);
+            float elapsed=Mathf.Clamp(Time.realtimeSinceStartup-minOffset-sent+.025f,0,.35f);
+            var aim=target+velocity*elapsed;
+            float blend=1-Mathf.Exp(-16*step);
+            var advance=elapsed<.35f?velocity*step:Vector3.zero;
+            var predicted=transform.position+advance;
+            var correction=Vector3.ClampMagnitude((aim-predicted)*blend,2f*step);
+            transform.SetPositionAndRotation(predicted+correction,Quaternion.Slerp(transform.rotation,facing,blend));
+        }
+        internal void CreatePhysics(GameObject prefab){
+            var native=prefab.GetComponent<Rigidbody>();
+            Body=gameObject.AddComponent<Rigidbody>();
+            if(native){
+                Body.mass=native.mass;Body.drag=native.drag;Body.angularDrag=native.angularDrag;
+                Body.useGravity=native.useGravity;Body.constraints=native.constraints;
+            }
+            Body.collisionDetectionMode=CollisionDetectionMode.ContinuousDynamic;
+            Body.interpolation=RigidbodyInterpolation.Interpolate;
+            int shapes=0;
+            foreach(var source in prefab.GetComponentsInChildren<Collider>(true)){
+                if(source.isTrigger || !source.enabled || source.attachedRigidbody!=native)continue;
+                var part=new GameObject(source.name);part.transform.SetParent(transform,false);
+                part.layer=source.gameObject.layer;
+                part.transform.localPosition=Quaternion.Inverse(prefab.transform.rotation)*(source.transform.position-prefab.transform.position);
+                part.transform.localRotation=Quaternion.Inverse(prefab.transform.rotation)*source.transform.rotation;
+                part.transform.localScale=source.transform.lossyScale;
+                Collider copy;
+                if(source is BoxCollider){
+                    var a=(BoxCollider)source;var b=part.AddComponent<BoxCollider>();b.size=a.size;b.center=a.center;copy=b;
+                }else if(source is SphereCollider){
+                    var a=(SphereCollider)source;var b=part.AddComponent<SphereCollider>();b.radius=a.radius;b.center=a.center;copy=b;
+                }else if(source is CapsuleCollider){
+                    var a=(CapsuleCollider)source;var b=part.AddComponent<CapsuleCollider>();
+                    b.direction=a.direction;b.radius=a.radius;b.height=a.height;b.center=a.center;copy=b;
+                }else if(source is MeshCollider && ((MeshCollider)source).convex){
+                    var b=part.AddComponent<MeshCollider>();b.convex=true;b.sharedMesh=((MeshCollider)source).sharedMesh;copy=b;
+                }else{Destroy(part);continue;}
+                copy.sharedMaterial=source.sharedMaterial;shapes++;
+            }
+            if(shapes==0)gameObject.AddComponent<SphereCollider>().radius=.19f;
+            var original=prefab.GetComponent<WorldForces>();
+            if(original){
+                forces=gameObject.AddComponent<WorldForces>();
+                forces.useRigidbody=Body;forces.handleGravity=original.handleGravity;
+                forces.aboveWaterGravity=original.aboveWaterGravity;forces.underwaterGravity=original.underwaterGravity;
+                forces.handleDrag=original.handleDrag;forces.aboveWaterDrag=original.aboveWaterDrag;forces.underwaterDrag=original.underwaterDrag;
+                forces.handleWind=original.handleWind;forces.windScalar=original.windScalar;
+                forces.moveWithPlatform=original.moveWithPlatform;
+            }
+        }
         internal ItemView state;
         internal TechType kind;
         readonly List<Mesh> baked=new List<Mesh>();

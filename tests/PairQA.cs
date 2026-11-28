@@ -137,6 +137,7 @@ public partial class PairQA:BaseUnityPlugin
         Signal(role+"-world");
         while(Fleet.Active==null||Construction.Active==null||Construction.Active.World==null)yield return null;
         Signal(role+"-ready");
+        if(Environment.GetEnvironmentVariable("DIVELINK_QA_QUARTZ_DROP")=="1"){yield return QuartzDropTrip();yield break;}
         if(Environment.GetEnvironmentVariable("DIVELINK_QA_SCHOOL")=="1"){yield return SchoolTrip();yield break;}
         if(Environment.GetEnvironmentVariable("DIVELINK_QA_CABIN_TRIP")=="1"){yield return CabinTrip();yield break;}
         if(Environment.GetEnvironmentVariable("DIVELINK_QA_SHARED_LOOT")=="1"){yield return SharedLootTrip();yield break;}

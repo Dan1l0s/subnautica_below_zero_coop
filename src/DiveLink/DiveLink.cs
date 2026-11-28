@@ -16,7 +16,7 @@ namespace BelowZeroDive
     {
         static int port = 28546;
         public static int Port {get{return port;}}
-        const byte ProtocolVersion = 8;
+        const byte ProtocolVersion = 9;
         public bool LocalAlive=true;
         public bool RemoteAlive {get;private set;}
         const int PacketSize = 62;
@@ -78,7 +78,9 @@ namespace BelowZeroDive
             return new DiveLink(false, secret, new IPEndPoint(ip, Port));
         }
 
-        long nextWildlife;
+        long nextMotion;
+        internal Func<System.Collections.Generic.IEnumerable<string>> GroundOut;
+        internal Action<string,int> GroundIn;
         internal Func<System.Collections.Generic.IEnumerable<string>> WildlifeOut;
         internal Action<string> WildlifeIn;
         public void Tick(Position local,bool send=true)
@@ -107,9 +109,12 @@ namespace BelowZeroDive
                 for (int n = 0; n < key.Length; n++) valid &= p[n + 4] == key[n];
                 if(!valid)continue;
                 if(!host && (p[3]==2 || p[3]==3)){Denied=p[3]==3?"Хост заблокировал доступ.":"Хост завершил ваше подключение.";lastSeen=-1;return;}
-                if(p[3]==4){
-                    if(!host && Visible && WildlifeIn!=null && PeerProfile==System.Text.Encoding.ASCII.GetString(p,28,32))
-                        WildlifeIn(System.Text.Encoding.ASCII.GetString(p,PacketSize,p.Length-PacketSize));
+                if(p[3]==4 || p[3]==5){
+                    if(!host && Visible && PeerProfile==System.Text.Encoding.ASCII.GetString(p,28,32)){
+                        var records=System.Text.Encoding.ASCII.GetString(p,PacketSize,p.Length-PacketSize);
+                        if(p[3]==4 && WildlifeIn!=null)WildlifeIn(records);
+                        if(p[3]==5 && GroundIn!=null)GroundIn(records,BitConverter.ToInt32(p,12));
+                    }
                     continue;
                 }
                 if((p[3] & 127)!=(host?0:1))continue;
@@ -136,8 +141,8 @@ namespace BelowZeroDive
                 }
             }
             if(peer==null)return;
-            bool sendWildlife=host && Visible && WildlifeOut!=null && clock.ElapsedMilliseconds>=nextWildlife;
-            if(!send && !sendWildlife)return;
+            bool sendMotion=host && Visible && (WildlifeOut!=null || GroundOut!=null) && clock.ElapsedMilliseconds>=nextMotion;
+            if(!send && !sendMotion)return;
             byte[] header=new byte[PacketSize];
             header[0]=66;header[1]=90;header[2]=ProtocolVersion;header[3]=(byte)((host?1:0) | (LocalAlive?0:128));
             key.CopyTo(header,4);
@@ -159,20 +164,24 @@ namespace BelowZeroDive
                     socket.Send(packet,packet.Length,peer);
                 }
             }
-            if(sendWildlife){
-                nextWildlife=clock.ElapsedMilliseconds+50;
-                header[3]=4;
-                var batch=new System.Text.StringBuilder();
-                foreach(var record in WildlifeOut()){
-                    if(record.Length==0 || record.Length>ChunkSize)continue;
-                    if(batch.Length+1+record.Length>ChunkSize){SendWildlife(header,batch.ToString());batch.Length=0;}
-                    if(batch.Length>0)batch.Append('|');
-                    batch.Append(record);
-                }
-                if(batch.Length>0)SendWildlife(header,batch.ToString());
+            if(sendMotion){
+                nextMotion=clock.ElapsedMilliseconds+50;
+                if(WildlifeOut!=null)SendRecords(header,4,WildlifeOut());
+                if(GroundOut!=null)SendRecords(header,5,GroundOut());
             }
         }
-        void SendWildlife(byte[] header,string records){
+        void SendRecords(byte[] header,byte channel,System.Collections.Generic.IEnumerable<string> records){
+            header[3]=channel;
+            var batch=new System.Text.StringBuilder();
+            foreach(var record in records){
+                if(record.Length==0 || record.Length>ChunkSize)continue;
+                if(batch.Length+1+record.Length>ChunkSize){SendBatch(header,batch.ToString());batch.Length=0;}
+                if(batch.Length>0)batch.Append('|');
+                batch.Append(record);
+            }
+            if(batch.Length>0)SendBatch(header,batch.ToString());
+        }
+        void SendBatch(byte[] header,string records){
             var packet=new byte[PacketSize+records.Length];
             header.CopyTo(packet,0);
             System.Text.Encoding.ASCII.GetBytes(records,0,records.Length,packet,PacketSize);
