@@ -124,7 +124,7 @@ namespace BelowZeroDive
                     var f=row.Split(',');int n;
                     if(f.Length!=3 || !CargoStore.Identifier(f[0]) || !int.TryParse(f[1],out n) || n<=0)continue;
                     crops[f[0]]=new Crop{revision=n,ripe=f[2]=="1"};
-                    if(cropAsk.StartsWith(f[0]+",",StringComparison.Ordinal))cropAsk=".";
+                    if(cropAsk.StartsWith(f[0]+",",StringComparison.Ordinal) && !cropAsk.StartsWith(f[0]+","+f[1]+",",StringComparison.Ordinal))cropAsk=".";
                 }
                 cropLoaded=true;scanAt=0;
             });

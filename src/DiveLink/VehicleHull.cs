@@ -56,7 +56,8 @@ namespace BelowZeroDive
             var f=message.Split(',');
             if(f.Length!=4 || !CargoStore.Identifier(f[0]) || hullAck.StartsWith(f[0]+",",StringComparison.Ordinal))return;
             Craft craft;float before,after;
-            if(!list.TryGetValue(f[1],out craft) || !craft.c ||
+            if(!list.TryGetValue(f[1],out craft) || !craft.c){hullAck=f[0]+",.";return;}
+            if(
                 !float.TryParse(f[2],NumberStyles.Float,CultureInfo.InvariantCulture,out before) ||
                 !float.TryParse(f[3],NumberStyles.Float,CultureInfo.InvariantCulture,out after))return;
 
