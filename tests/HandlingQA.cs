@@ -1,0 +1,200 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Collections;
+using System.Collections.Generic;
+using UnityEngine;
+using HarmonyLib;
+using BelowZeroDive;
+
+public partial class PairQA {
+    readonly bool tryChair=Environment.GetEnvironmentVariable("DIVELINK_QA_CHAIR")=="1";
+    static bool handling;
+    static Vector2 handlingLook;
+    static float DirectionAngle(Vector3 a,Vector3 b){
+        return Vector3.SignedAngle(Vector3.ProjectOnPlane(a,Vector3.up),Vector3.ProjectOnPlane(b,Vector3.up),Vector3.up);
+    }
+    sealed class RunAngles {
+        internal float cameraFrame,cameraRate,relativeFrame,azimuth,positive,negative,eyeOutside,bodyOutside;
+        internal int count,physicsFrames;
+        internal string firstPose,worstPose;
+        float worst;
+        internal float totalYaw,nearOutside,renderEye;
+        internal int renderCount;
+        Vector3 previousForward;
+        Quaternion prevCamera,prevLocal;Vector3 initial;
+        internal void Sample(SeaTruckMotor cab,List<SeaTruckSegment> rooms,bool driver){
+            var player=Player.main;var eye=Camera.main.transform;var frame=cab.transform;
+            var local=Quaternion.Inverse(frame.rotation)*eye.rotation;
+            if(count==0)firstPose=" canTurn="+AccessTools.Method(typeof(SeaTruckMotor),"CanTurn").Invoke(cab,null)+" powered="+AccessTools.Method(typeof(SeaTruckMotor),"IsPowered").Invoke(cab,null)+" cabPos="+cab.transform.position+" busy="+cab.IsBusyAnimating()+" kin="+cab.GetComponent<Rigidbody>().isKinematic+" startEye="+frame.InverseTransformPoint(eye.position)+" startBody="+frame.InverseTransformPoint(player.transform.position)+" wheel="+frame.InverseTransformPoint(cab.pilotPosition.position)+" eyeForward="+frame.InverseTransformDirection(eye.forward)+" attachForward="+frame.InverseTransformDirection(cab.pilotPosition.forward)+" cabinForward="+frame.forward;
+            if(count>0){
+                var delta=Quaternion.Angle(prevCamera,eye.rotation);
+                cameraFrame=Mathf.Max(cameraFrame,delta);
+                cameraRate=Mathf.Max(cameraRate,delta/Mathf.Max(.001f,Time.unscaledDeltaTime));
+                relativeFrame=Mathf.Max(relativeFrame,Quaternion.Angle(prevLocal,local));
+                var yaw=DirectionAngle(initial,frame.forward);
+                azimuth=Mathf.Max(azimuth,Mathf.Abs(yaw));positive=Mathf.Max(positive,yaw);negative=Mathf.Min(negative,yaw);
+                totalYaw+=DirectionAngle(previousForward,frame.forward);
+            }else initial=frame.forward;
+            previousForward=frame.forward;
+            count++;prevCamera=eye.rotation;prevLocal=local;
+            var excursion=Outside(rooms,eye.position);
+            if(driver && excursion>worst){
+                worst=excursion;
+                var rb=player.rigidBody;
+                worstPose=" parent="+player.transform.parent+" mode="+player.GetMode()+" cine="+player.cinematicModeActive+" seated="+player.inSeatruckPilotingChair+" seatLocal="+cab.pilotPosition.InverseTransformPoint(player.transform.position)+" eyeLocal="+cab.pilotPosition.InverseTransformPoint(eye.position)+" rb="+(rb?rb.isKinematic.ToString():"none")+" interpolation="+(rb?rb.interpolation.ToString():"none");
+            }
+            BoundsSample(rooms);
+            var near=Camera.main.nearClipPlane;float h=near*Mathf.Tan(.5f*Camera.main.fieldOfView*Mathf.Deg2Rad);var w=h*Camera.main.aspect;
+            for(int x=-1;x<=1;x+=2)for(int y=-1;y<=1;y+=2)nearOutside=Mathf.Max(nearOutside,Outside(rooms,eye.TransformPoint(new Vector3(x*w,y*h,near))));
+            bodyOutside=Mathf.Max(bodyOutside,Outside(rooms,player.transform.position));
+            if(!driver && (player.currentInterior as SeaTruckSegment)!=cab.truckSegment)throw new Exception("Lost passenger interior");
+            if(driver && !cab.IsPiloted())throw new Exception("Lost driver seat");
+        }
+        internal void BoundsSample(List<SeaTruckSegment> rooms){
+            eyeOutside=Mathf.Max(eyeOutside,Outside(rooms,Camera.main.transform.position));
+            bodyOutside=Mathf.Max(bodyOutside,Outside(rooms,Player.main.transform.position));
+        }
+        internal static float Outside(List<SeaTruckSegment> rooms,Vector3 world){
+            float best=float.MaxValue;
+            foreach(var room in rooms){
+                var bounds=room.interiorBounds;var p=Quaternion.Inverse(bounds.rotation)*(room.transform.InverseTransformPoint(world)-bounds.position);
+                var over=new Vector3(Mathf.Max(0,Mathf.Abs(p.x)-bounds.extents.x),Mathf.Max(0,Mathf.Abs(p.y)-bounds.extents.y),Mathf.Max(0,Mathf.Abs(p.z)-bounds.extents.z));
+                best=Mathf.Min(best,over.magnitude);
+            }
+            return best;
+        }
+        public override string ToString(){return string.Format(System.Globalization.CultureInfo.InvariantCulture,
+            "frames={0} yaw={1:F2} positive={2:F2} negative={3:F2} cameraFrame={4:F2} relativeFrame={5:F2} cameraRate={6:F1} eyeOutside={7:F3} bodyOutside={8:F3} netYaw={9:F2} physicsFrames={10} nearPlaneOutside={11:F3}",
+            count,azimuth,positive,negative,cameraFrame,relativeFrame,cameraRate,eyeOutside,bodyOutside,totalYaw,physicsFrames,nearOutside)+" renderEye="+renderEye.ToString("F3")+" renderCount="+renderCount+firstPose+worstPose;}
+    }
+    RunAngles handlingMetrics;
+    List<SeaTruckSegment> handlingRooms;
+    void RecordCabView(Camera camera){
+        if(handlingMetrics==null || !camera || camera!=Camera.main)return;
+        handlingMetrics.renderCount++;
+        handlingMetrics.renderEye=Mathf.Max(handlingMetrics.renderEye,RunAngles.Outside(handlingRooms,camera.transform.position));
+    }
+    void FixedUpdate(){
+        if(handlingMetrics==null || !Camera.main || !Player.main)return;
+        handlingMetrics.physicsFrames++;handlingMetrics.BoundsSample(handlingRooms);
+    }
+    string SeatDiagnostics(Bench bench){
+        var seat=bench.GetComponentInParent<CabinChair>();var fleet=Fleet.Active;
+        return "enabled="+bench.enabled+" allowed="+AccessTools.Method(typeof(Bench),"GetCanBeUsedBy").Invoke(bench,new object[]{Player.main})+" water="+Player.main.IsUnderwater()+" room="+Player.main.currentInterior+" id="+AccessTools.Field(typeof(CabinChair),"roomId").GetValue(seat)+" token="+AccessTools.Field(typeof(Fleet),"chairToken").GetValue(fleet)+" ack="+AccessTools.Field(typeof(Fleet),"chairAck").GetValue(fleet)+" sent="+AccessTools.Field(typeof(Fleet),"sitRequested").GetValue(fleet)+" pos="+Player.main.transform.position+" seat="+seat.transform.position;
+    }
+    IEnumerator HandlingTrip(){
+        while(!Has("host-ready")||!Has("guest-ready"))yield return null;
+        SeaTruckMotor cab=null;if(role=="host")yield return CreateTrain(t=>cab=t);
+        while(!cab){cab=FindObjectsOfType<SeaTruckMotor>().FirstOrDefault(m=>m.truckSegment && m.truckSegment.isMainCab);yield return null;}
+        while(Train(cab).Count!=3)yield return null;
+        var rooms=Train(cab);
+        File.WriteAllLines(Path.Combine(signals,role+"-factory-seats"),rooms.Select(r=>r.name+" benches="+r.GetComponentsInChildren<Bench>(true).Length+" space="+r.interiorBounds.position+" extents="+r.interiorBounds.extents).ToArray());
+        Camera.onPreRender+=RecordCabView;
+        var summary=new List<string>();var defects=new List<string>();handling=true;
+        Bench tested=null;
+        if(tryChair){
+            float until=Time.realtimeSinceStartup+25;
+            while(!tested && Time.realtimeSinceStartup<until){tested=rooms[2].GetComponentInChildren<Bench>();yield return null;}
+            if(!tested || rooms[2].GetComponentsInChildren<Bench>(true).Length!=1)throw new Exception("Passenger chair missing or duplicated");
+            var seat=tested.GetComponentInParent<CabinChair>();
+            File.WriteAllText(Path.Combine(signals,role+"-chair-location"),"seat="+rooms[2].transform.InverseTransformPoint(seat.transform.position)+" target="+rooms[2].transform.InverseTransformPoint(tested.playerTarget.position)+" center="+rooms[2].interiorBounds.position+" half="+rooms[2].interiorBounds.extents);
+        }
+        try{
+            if(tryChair){
+                cab.truckSegment.EnterHatch(Player.main);
+                yield return new WaitForSecondsRealtime(.6f);
+                var room=rooms[2];
+                Player.main.SetPosition(room.transform.TransformPoint(room.interiorBounds.position));
+                yield return new WaitForSecondsRealtime(.5f);
+                MainCameraControl.main.LookAt(tested.transform.position);
+                Signal(role+"-chair-contender");
+                while(!Has("host-chair-contender")||!Has("guest-chair-contender"))yield return null;
+                tested.OnHandClick(Player.main.GetComponent<GUIHand>());
+                yield return new WaitForSecondsRealtime(4);
+                var person=AccessTools.Field(typeof(Bench),"currentPlayer");
+                var mine=(Player)person.GetValue(tested)==Player.main;
+                File.WriteAllText(Path.Combine(signals,role+"-chair-owner"),mine?"1":"0");
+                while(!Has("host-chair-owner")||!Has("guest-chair-owner"))yield return null;
+                int owners=int.Parse(File.ReadAllText(Path.Combine(signals,"host-chair-owner")))+int.Parse(File.ReadAllText(Path.Combine(signals,"guest-chair-owner")));
+                if(owners!=1)throw new Exception("Passenger chair simultaneous owners: "+owners+" "+SeatDiagnostics(tested));
+                if(mine)AccessTools.Method(typeof(Bench),"ExitSittingMode").Invoke(tested,new object[]{Player.main,false});
+                yield return new WaitForSecondsRealtime(1.5f);
+            }
+            foreach(var driver in new[]{"host","guest"}){
+                bool pilot=role==driver;
+                if(Player.main.currentInterior as SeaTruckSegment!=cab.truckSegment){
+                    Player.main.SetPosition(cab.transform.position+Vector3.up*2);cab.truckSegment.EnterHatch(Player.main);
+                    yield return new WaitForSecondsRealtime(.8f);
+                }
+                if(pilot){
+                    Player.main.SetPosition(cab.truckSegment.enterPosition.position);
+                    yield return new WaitForSecondsRealtime(.8f);
+                    Wheel(cab);float limit=Time.realtimeSinceStartup+9;
+                    while(!cab.IsPiloted() && Time.realtimeSinceStartup<limit)yield return null;
+                    if(!cab.IsPiloted())throw new Exception("Could not take helm "+driver+" player="+Player.main.transform.position+" cab="+cab.transform.position+" inside="+Player.main.IsInside()+" walkable="+cab.truckSegment.IsWalkable()+" mode="+Player.main.GetMode()+" busy="+cab.IsBusyAnimating()+" distance="+Vector3.Distance(cab.transform.position,Player.main.transform.position));
+                }else{
+                    var room=tryChair?rooms[2]:rooms[1];Player.main.SetPosition(room.transform.TransformPoint(room.interiorBounds.position));
+                    if(tryChair){
+                        yield return new WaitForSecondsRealtime(.5f);
+                        MainCameraControl.main.LookAt(tested.transform.position);
+                        tested.OnHandClick(Player.main.GetComponent<GUIHand>());
+                        float until=Time.realtimeSinceStartup+6;
+                        var occupant=AccessTools.Field(typeof(Bench),"currentPlayer");
+                        while((Player)occupant.GetValue(tested)!=Player.main && Time.realtimeSinceStartup<until)yield return null;
+                        if((Player)occupant.GetValue(tested)!=Player.main)throw new Exception("Passenger could not sit "+SeatDiagnostics(tested)+" mode="+Player.main.GetMode()+" side="+AccessTools.Method(typeof(Bench),"GetSide").Invoke(tested,new object[]{Player.main}));
+                        Signal(role+"-sat-"+driver);
+                    }
+                    Physics.SyncTransforms();
+                }
+                yield return new WaitForSecondsRealtime(3);
+                Signal(role+"-handling-ready-"+driver);
+                while(!Has("host-handling-ready-"+driver)||!Has("guest-handling-ready-"+driver))yield return null;
+                foreach(var phase in new[]{"right","left","flick"}){
+                    var mark=driver+"-"+phase;
+                    var metrics=new RunAngles();handlingMetrics=metrics;handlingRooms=rooms;
+                    Signal(role+"-start-"+mark);float since=Time.realtimeSinceStartup;
+                    int lastPulse=-1;
+                    while(Time.realtimeSinceStartup-since<22){
+                        float t=Time.realtimeSinceStartup-since;
+                        var pulse=Mathf.FloorToInt(t/.17f);
+                        var shake=pulse==lastPulse?Vector2.zero:new Vector2(pulse%2==0?720:-720,pulse%4<2?500:-500);lastPulse=pulse;
+                        float sign=phase=="right"?1:-1;
+                        float error=sign*178-metrics.totalYaw;
+                        var rb=cab.GetComponent<Rigidbody>();
+                        float yawRate=rb?Vector3.Dot(rb.angularVelocity,Vector3.up)*Mathf.Rad2Deg:0;
+                        float command=Mathf.Clamp((5f*error-2.5f*yawRate)*Mathf.Min(Time.unscaledDeltaTime,.05f),-30,30);
+                        handlingLook=phase=="flick"?shake:pilot?new Vector2(command,0):Vector2.zero;
+                        metrics.Sample(cab,rooms,pilot);
+                        if(pilot && ((phase=="flick" && t>=4) || (phase!="flick" && Mathf.Abs(error)<2 && Mathf.Abs(yawRate)<25)))break;
+                        if(!pilot && Has(mark+"-input-end"))break;
+                        yield return null;
+                    }
+                    handlingLook=Vector2.zero;if(pilot)Signal(mark+"-input-end");
+                    float settle=Time.realtimeSinceStartup+1.5f;
+                    while(Time.realtimeSinceStartup<settle){metrics.Sample(cab,rooms,pilot);yield return null;}
+                    handlingMetrics=null;summary.Add(mark+" "+metrics);File.WriteAllLines(Path.Combine(signals,role+"-handling.txt"),summary.ToArray());
+                    if(tryChair && !pilot && (Player)AccessTools.Field(typeof(Bench),"currentPlayer").GetValue(tested)!=Player.main)throw new Exception("Passenger lost chair "+mark);
+                    if(phase!="flick" && (phase=="right"?metrics.totalYaw:-metrics.totalYaw)<165)defects.Add("Reversal too small: "+mark+" "+metrics);
+                    if(phase=="flick" && metrics.cameraFrame<.5f)defects.Add("Camera input ignored: "+mark+" "+metrics);
+                    if(metrics.eyeOutside>.15f || metrics.bodyOutside>.15f || metrics.nearOutside>.15f || metrics.renderEye>.15f || (record && metrics.renderCount==0))defects.Add("Camera or body crossed cabin bounds: "+mark+" "+metrics);
+                    Signal(role+"-done-"+mark);
+                    while(!Has("host-done-"+mark)||!Has("guest-done-"+mark))yield return null;
+                }
+                if(!pilot && tryChair){AccessTools.Method(typeof(Bench),"ExitSittingMode").Invoke(tested,new object[]{Player.main,false});yield return new WaitForSecondsRealtime(1);if(Player.main.GetMode()!=Player.Mode.Normal)throw new Exception("Passenger remained seated");}
+                if(pilot){
+                    AccessTools.Method(typeof(SeaTruckMotor),"StopPiloting").Invoke(cab,new object[]{false,false,false,false,false,null});
+                    float released=Time.realtimeSinceStartup+12;
+                    while((cab.IsPiloted() || cab.IsBusyAnimating() || Player.main.inSeatruckPilotingChair || Player.main.GetMode()!=Player.Mode.Normal) && Time.realtimeSinceStartup<released)yield return null;
+                    if(cab.IsPiloted() || cab.IsBusyAnimating() || Player.main.inSeatruckPilotingChair || Player.main.GetMode()!=Player.Mode.Normal)
+                        throw new Exception("Helm exit did not finish: mode="+Player.main.GetMode()+" busy="+cab.IsBusyAnimating()+" stillChair="+Player.main.inSeatruckPilotingChair);
+                }
+                Signal(role+"-handling-leave-"+driver);
+                while(!Has("host-handling-leave-"+driver)||!Has("guest-handling-leave-"+driver))yield return null;
+                yield return new WaitForSecondsRealtime(1);
+            }
+        }finally{Camera.onPreRender-=RecordCabView;handlingMetrics=null;handlingRooms=null;handling=false;handlingLook=Vector2.zero;}
+        if(defects.Count>0)throw new Exception(string.Join("\n",defects.ToArray()));
+        Signal(role+"-pass");
+    }
+}

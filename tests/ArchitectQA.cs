@@ -36,7 +36,7 @@ public partial class PairQA {
         Player.main.SetPrecursorOutOfWater(true);
         if(stations.Length<3)throw new Exception("Fabrication facility missing at "+chamber+" stations="+stations.Length);
         var recipes=new[]{TechType.PrecursorNPCSkeleton,TechType.PrecursorNPCOrgans,TechType.PrecursorNPCTissue};
-        if(role=="host"){
+        if(!campaign && role=="host"){
             story.OnGoalComplete(story.alanDownloadedGoal);
             foreach(var kind in recipes)KnownTech.Add(kind,false,false);
         }

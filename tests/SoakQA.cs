@@ -195,17 +195,26 @@ public partial class PairQA {
             if(Vector3.Distance(Player.main.transform.position,site)>35)throw new Exception("Host left home during guest story");
         }
     }
-    IEnumerator Survey(float end){
+    IEnumerator Survey(float end,bool baseline=false,bool observe=false){
         var net=(DiveLink)AccessTools.Field(typeof(Fleet),"link").GetValue(Fleet.Active);
         var input=new Harmony("local.divelink.soak.swim");
         var move=AccessTools.Method(typeof(PlayerMotor),"Update");
         input.Patch(move,postfix:new HarmonyMethod(typeof(PairQA),"Swim"));
         var center=Player.main.transform.position;
         int lap=0;float travelled=0;bool surfacing=false;
+        var startTime=Time.realtimeSinceStartup;
+        StreamWriter trace=observe?File.CreateText(Path.Combine(signals,role+(baseline?"-original-camera.tsv":"-camera.tsv"))):null;
+        Camera.CameraCallback sample=delegate(Camera cam){
+            if(trace==null || cam!=Camera.main)return;
+            var eye=cam.transform;RaycastHit hit;
+            var obj=Physics.Raycast(eye.position,eye.forward,out hit,12,~0,QueryTriggerInteraction.Ignore)?hit.collider.name:"";
+            trace.WriteLine(DateTime.UtcNow.Ticks+"\t"+eye.position.ToString("F3")+"\t"+eye.forward.ToString("F3")+"\t"+obj+"\t"+hit.distance.ToString("F2"));
+        };
+        if(trace!=null)Camera.onPreCull+=sample;
         try{
             swimming=true;var prev=center;
             while(Time.realtimeSinceStartup<end){
-                var angle=Time.realtimeSinceStartup*.08f+(role=="host"?0:2);
+                var angle=(observe?Time.realtimeSinceStartup-startTime:Time.realtimeSinceStartup)*.08f+(role=="host"?0:2);
                 var target=center+new Vector3(Mathf.Cos(angle)*18,0,Mathf.Sin(angle)*18);
                 target.y=-1;
                 var pos=Player.main.transform.position;
@@ -228,13 +237,24 @@ public partial class PairQA {
                 if(oxygen>Player.main.oxygenMgr.GetOxygenCapacity()*.92f)surfacing=false;
                 if(surfacing)target=pos+new Vector3(0,1,15);
                 swimInput=surfacing?new Vector3(0,1,.9f).normalized:new Vector3(0,Mathf.Clamp((-2-pos.y)*.4f,-.6f,.85f),1).normalized;
-                MainCameraControl.main.LookAt(target);yield return new WaitForSecondsRealtime(.5f);
+                float nextWaypoint=Time.realtimeSinceStartup+.5f;
+                if(baseline)MainCameraControl.main.LookAt(target);
+                while(Time.realtimeSinceStartup<nextWaypoint){
+                    var eye=Camera.main.transform;
+                    var toward=target-eye.position;
+                    if(!baseline && toward.sqrMagnitude>1){
+                        float step=65f*Mathf.Deg2Rad*Mathf.Min(Time.unscaledDeltaTime,.05f);
+                        var forward=Vector3.RotateTowards(eye.forward,toward.normalized,step,0);
+                        MainCameraControl.main.LookAt(Player.main.transform.position+forward*10);
+                    }
+                    yield return null;
+                }
                 var now=Player.main.transform.position;travelled+=Vector3.Distance(prev,now);prev=now;
                 if(!net.Visible || !Player.main.IsAlive())throw new Exception("Lost player during survey");
                 if(++lap%40==0)Logger.LogInfo("Survey metres="+travelled+" position="+now+" oxygen="+oxygen);
             }
             File.WriteAllText(Path.Combine(signals,role+"-"+soakStage+"-metres"),travelled.ToString("F1"));
-        }finally{swimInput=Vector3.forward;swimming=false;input.Unpatch(move,HarmonyPatchType.Postfix,input.Id);}
+        }finally{if(trace!=null){Camera.onPreCull-=sample;trace.Dispose();}swimInput=Vector3.forward;swimming=false;input.Unpatch(move,HarmonyPatchType.Postfix,input.Id);}
     }
     IEnumerator Soak(){
         while(!Has("host-ready") || !Has("guest-ready"))yield return null;

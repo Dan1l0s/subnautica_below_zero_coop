@@ -53,7 +53,7 @@ public partial class PairQA:BaseUnityPlugin
             h.Patch(AccessTools.Method(typeof(SeaTruckMotor),"FixedUpdate"),prefix:thrust);
         }
         // Batch-mode clients have no OS cursor lock. Feed focus only during the scripted helm input.
-        if(windowWidth==0)h.Patch(AccessTools.Method(typeof(AvatarInputHandler),"IsEnabled"),postfix:new HarmonyMethod(typeof(PairQA),"FocusedHelm"));
+        if(windowWidth==0 || Environment.GetEnvironmentVariable("DIVELINK_QA_HANDLING")=="1")h.Patch(AccessTools.Method(typeof(AvatarInputHandler),"IsEnabled"),postfix:new HarmonyMethod(typeof(PairQA),"FocusedHelm"));
         h.Patch(AccessTools.Method(typeof(GameInput),"GetLookDelta"),postfix:new HarmonyMethod(typeof(PairQA),"Steer"));
         h.Patch(AccessTools.Constructor(typeof(UserStoragePC),new[]{typeof(string)}),prefix:new HarmonyMethod(typeof(PairQA),"PathPatch"));
         h.Patch(AccessTools.PropertyGetter(typeof(PlatformUtils),"temporaryCachePath"),prefix:new HarmonyMethod(typeof(PairQA),"Cache"));
@@ -72,9 +72,9 @@ public partial class PairQA:BaseUnityPlugin
         File.WriteAllText(Path.Combine(signals,tag),DateTime.UtcNow.ToString("O"));Logger.LogInfo(tag);}
     bool Has(string tag){return File.Exists(Path.Combine(signals,tag));}
     static Vector3 site=new Vector3(45,-9,-75);
-    static bool steering;
-    static void FocusedHelm(ref bool __result){if(steering)__result=true;}
-    static void Steer(ref Vector2 __result){if(steering)__result=new Vector2(20,0);}
+    static bool steering,filmSteer;
+    static void FocusedHelm(ref bool __result){if(steering || handling)__result=true;}
+    static void Steer(ref Vector2 __result){if(handling)__result=handlingLook;else if(steering)__result=new Vector2(filmSteer?1f:20f,0);}
     static Vector3 walkInput;
     static void Walk(PlayerMotor __instance,ref Vector3 ___movementInputDirection){
         if(walkInput!=Vector3.zero && __instance==Player.main.groundMotor && __instance.canControl &&
@@ -103,7 +103,7 @@ public partial class PairQA:BaseUnityPlugin
             yield return SaveLoadManager.main.LoadSlotsAsync();
             if(SaveLoadManager.main.GetActiveSlotNames().Length!=1)throw new Exception("Expected one saved world");
             AccessTools.Method(typeof(uGUI_MainMenu),"LoadMostRecentSavedGame").Invoke(FindObjectOfType<uGUI_MainMenu>(),null);
-        }else AccessTools.Method(typeof(uGUI_MainMenu),"StartNewGameAsync").Invoke(FindObjectOfType<uGUI_MainMenu>(),new object[]{(soak || Environment.GetEnvironmentVariable("DIVELINK_QA_BAY")=="1" || landing || Environment.GetEnvironmentVariable("DIVELINK_QA_FRUIT")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_GROUND")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_BED")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_RESPAWN")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_VEHICLES")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_ARCHITECT")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_RESEARCH")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_SANCTUARY")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_PREDATOR")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_EXPEDITION")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_BASE")=="1")?GameModePresetId.Survival:GameModePresetId.Creative,null});
+        }else AccessTools.Method(typeof(uGUI_MainMenu),"StartNewGameAsync").Invoke(FindObjectOfType<uGUI_MainMenu>(),new object[]{(soak || Environment.GetEnvironmentVariable("DIVELINK_QA_COAST")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_CACHES")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_GATE")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_FROZEN")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_SPIRES")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_TOWER")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_BAY")=="1" || landing || Environment.GetEnvironmentVariable("DIVELINK_QA_FRUIT")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_GROUND")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_BED")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_RESPAWN")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_VEHICLES")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_ARCHITECT")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_RESEARCH")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_SANCTUARY")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_PREDATOR")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_EXPEDITION")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_BASE")=="1")?GameModePresetId.Survival:GameModePresetId.Creative,null});
         while(!Player.main||!LargeWorld.main||LargeWorld.main.streamer==null||SaveLoadManager.main.isLoading||Player.main.GetPDA()==null)yield return null;
         var intro=new Harmony("local.divelink.qa.continue");
         var key=AccessTools.Method(typeof(GameInput),"AnyKeyDown");
@@ -119,10 +119,30 @@ public partial class PairQA:BaseUnityPlugin
         Signal(role+"-world");
         while(Fleet.Active==null||Construction.Active==null||Construction.Active.World==null)yield return null;
         Signal(role+"-ready");
+        if(campaign){yield return CampaignTrip();yield break;}
         if(Environment.GetEnvironmentVariable("DIVELINK_QA_BAY")=="1"){yield return BayAudit();yield break;}
         if(Environment.GetEnvironmentVariable("DIVELINK_QA_FURNITURE")=="1"){yield return FurnitureAudit();yield break;}
         if(Environment.GetEnvironmentVariable("DIVELINK_QA_FLEET_BUILDS")=="1"){yield return GuestFleetBuilds();yield break;}
         if(Environment.GetEnvironmentVariable("DIVELINK_QA_SAVED_BUILD")=="1"){yield return SavedGuestBuild();yield break;}
+        if(Environment.GetEnvironmentVariable("DIVELINK_QA_SPIRES")=="1"){yield return SpiresTrip();yield break;}
+        if(Environment.GetEnvironmentVariable("DIVELINK_QA_TOWER")=="1"){yield return TowerTrip();yield break;}
+        if(Environment.GetEnvironmentVariable("DIVELINK_QA_FROZEN")=="1"){yield return FrozenTrip();yield break;}
+        if(Environment.GetEnvironmentVariable("DIVELINK_QA_PARTNER_FILM")=="1"){yield return PartnerFilm();yield break;}
+        if(Environment.GetEnvironmentVariable("DIVELINK_QA_GATE")=="1"){yield return GateTrip();yield break;}
+        if(Environment.GetEnvironmentVariable("DIVELINK_QA_CACHES")=="1"){yield return CabinetCaches();yield break;}
+        if(Environment.GetEnvironmentVariable("DIVELINK_QA_HANDLING")=="1"){yield return HandlingTrip();yield break;}
+        if(Environment.GetEnvironmentVariable("DIVELINK_QA_COAST")=="1"){
+            while(!Has("host-ready")||!Has("guest-ready"))yield return null;
+            yield return EquipDiveTank();
+            foreach(bool baseline in new[]{true,false}){
+                DayNightCycle.main.SetDayNightTime(.5f);
+                ReturnToWater(new Vector3(45,-1,-75));
+                yield return new WaitForSecondsRealtime(2);
+                Signal(role+(baseline?"-coast-original":"-coast-start"));
+                yield return Survey(Time.realtimeSinceStartup+34,baseline,true);
+            }
+            Signal(role+"-pass");yield break;
+        }
         if(soak){yield return Soak();yield break;}
         if(Environment.GetEnvironmentVariable("DIVELINK_QA_TRAIL")=="1"){yield return Trail();yield break;}
         if(Environment.GetEnvironmentVariable("DIVELINK_QA_TRAVERSE")=="1"){yield return Traverse();yield break;}

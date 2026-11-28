@@ -122,7 +122,7 @@ public partial class PairQA {
         if(swimming && __instance.GetComponentInParent<Player>()==Player.main)___movementInputDirection=swimInput;
     }
     IEnumerator EquipDiveTank(){
-        if(soak && Inventory.main.equipment.GetTechTypeInSlot("Tank")==TechType.HighCapacityTank)yield break;
+        if(Inventory.main.equipment.GetTechTypeInSlot("Tank")==TechType.HighCapacityTank)yield break;
         var tank=CraftData.GetPrefabForTechTypeAsync(TechType.HighCapacityTank,false);yield return tank;
         var tankItem=CraftData.InstantiateFromPrefab(tank.GetResult(),TechType.HighCapacityTank,true).GetComponent<Pickupable>();
         tankItem.Pickup(false);
