@@ -1,6 +1,7 @@
-param([Parameter(Mandatory)][string]$GameDirectory,[switch]$Pair,[switch]$OtherVehicles,[switch]$Recovery,[switch]$BaseRecovery,[switch]$Expedition,[switch]$Catalog,[switch]$ExistingBuild,[switch]$LinkNoise,[switch]$Visible,[switch]$Record,[switch]$Journey,[switch]$Landing,[switch]$Trail,[switch]$Traverse,[switch]$Predator,[switch]$Sanctuary,[switch]$Outcrop,[int]$TimeoutSeconds=150)
+param([Parameter(Mandatory)][string]$GameDirectory,[switch]$Pair,[switch]$OtherVehicles,[switch]$Recovery,[switch]$BaseRecovery,[switch]$Expedition,[switch]$Catalog,[switch]$ExistingBuild,[switch]$LinkNoise,[switch]$Visible,[switch]$Record,[switch]$Fruit,[switch]$GroundItems,[switch]$Bed,[switch]$Respawn,[switch]$Transfer,[switch]$Architect,[switch]$Research,[switch]$Journey,[switch]$Landing,[switch]$Trail,[switch]$Traverse,[switch]$Predator,[switch]$Sanctuary,[switch]$Outcrop,[int]$TimeoutSeconds=150)
 $ErrorActionPreference='Stop'
-if($Record -or $Journey -or $Landing -or $Trail -or $Traverse -or $Predator -or $Sanctuary -or $Outcrop){$Pair=$true}
+if($Transfer){$Architect=$true}
+if($Record -or $Fruit -or $GroundItems -or $Bed -or $Respawn -or $Architect -or $Research -or $Journey -or $Landing -or $Trail -or $Traverse -or $Predator -or $Sanctuary -or $Outcrop){$Pair=$true}
 if($BaseRecovery){$Recovery=$true}
 if($OtherVehicles -or $Recovery -or $Expedition -or $LinkNoise){$Pair=$true}
 $repo=Split-Path $PSScriptRoot -Parent
@@ -47,10 +48,24 @@ function Set-TestWindow($job){
         [void][DiveQaWindow]::MoveWindow($handle,$x,($area.Top+20),($tile-20),($height+38),$true)
     }
 }
+$pairLease=[Threading.Mutex]::new($false,"Local\DiveLinkBelowZeroQaClients")
 try{
-    $probe=[Net.Sockets.UdpClient]::new(0)
-    try{$env:DIVELINK_QA_PORT=[string]$probe.Client.LocalEndPoint.Port}finally{$probe.Dispose()}
+    try{[void]$pairLease.WaitOne()}catch [Threading.AbandonedMutexException]{}
+    # Avoid the system ephemeral range used by Steam while the host is booting.
+    for($attempt=0;$attempt -lt 20;$attempt++){
+        $candidate=Get-Random -Minimum 16000 -Maximum 28000
+        try{$probe=[Net.Sockets.UdpClient]::new($candidate);$probe.Dispose();break}
+        catch [Net.Sockets.SocketException]{if($attempt -eq 19){throw}}
+    }
+    $env:DIVELINK_QA_PORT=[string]$candidate
     if($Record){$env:DIVELINK_QA_RECORD="1";$env:DIVELINK_QA_WIDTH="800";$env:DIVELINK_QA_HEIGHT="450"}
+    if($Fruit){$env:DIVELINK_QA_FRUIT="1"}
+    if($GroundItems){$env:DIVELINK_QA_GROUND="1"}
+    if($Bed){$env:DIVELINK_QA_BED="1"}
+    if($Respawn){$env:DIVELINK_QA_RESPAWN="1"}
+    if($Transfer){$env:DIVELINK_QA_TRANSFER="1"}
+    if($Architect){$env:DIVELINK_QA_ARCHITECT="1"}
+    if($Research){$env:DIVELINK_QA_RESEARCH="1"}
     if($Outcrop){$env:DIVELINK_QA_OUTCROP="1"}
     if($Sanctuary){$env:DIVELINK_QA_SANCTUARY="1"}
     if($Predator){$env:DIVELINK_QA_PREDATOR="1"}
@@ -124,5 +139,7 @@ try{
     foreach($p in Get-CimInstance Win32_Process -Filter "Name='SubnauticaZero.exe'"){
         if($p.ExecutablePath -in $expected -and $p.CommandLine.Contains($tag)){Stop-Process -Id $p.ProcessId -Force}
     }
-    Remove-Item Env:DIVELINK_QA_PORT,Env:DIVELINK_QA_RECORD,Env:DIVELINK_QA_JOURNEY,Env:DIVELINK_QA_LANDING,Env:DIVELINK_QA_TRAIL,Env:DIVELINK_QA_TRAVERSE,Env:DIVELINK_QA_PREDATOR,Env:DIVELINK_QA_SANCTUARY,Env:DIVELINK_QA_OUTCROP,Env:DIVELINK_QA_ROLE,Env:DIVELINK_QA_SIGNALS,Env:DIVELINK_QA_WIDTH,Env:DIVELINK_QA_HEIGHT,Env:DIVELINK_QA_VEHICLES,Env:DIVELINK_QA_RECOVERY,Env:DIVELINK_QA_BASE,Env:DIVELINK_QA_EXPEDITION,Env:DIVELINK_QA_CATALOG,Env:DIVELINK_QA_NOISE -ErrorAction SilentlyContinue
+    Remove-Item Env:DIVELINK_QA_FRUIT,Env:DIVELINK_QA_GROUND,Env:DIVELINK_QA_BED,Env:DIVELINK_QA_RESPAWN,Env:DIVELINK_QA_TRANSFER,Env:DIVELINK_QA_ARCHITECT,Env:DIVELINK_QA_RESEARCH,Env:DIVELINK_QA_PORT,Env:DIVELINK_QA_RECORD,Env:DIVELINK_QA_JOURNEY,Env:DIVELINK_QA_LANDING,Env:DIVELINK_QA_TRAIL,Env:DIVELINK_QA_TRAVERSE,Env:DIVELINK_QA_PREDATOR,Env:DIVELINK_QA_SANCTUARY,Env:DIVELINK_QA_OUTCROP,Env:DIVELINK_QA_ROLE,Env:DIVELINK_QA_SIGNALS,Env:DIVELINK_QA_WIDTH,Env:DIVELINK_QA_HEIGHT,Env:DIVELINK_QA_VEHICLES,Env:DIVELINK_QA_RECOVERY,Env:DIVELINK_QA_BASE,Env:DIVELINK_QA_EXPEDITION,Env:DIVELINK_QA_CATALOG,Env:DIVELINK_QA_NOISE -ErrorAction SilentlyContinue
+    $pairLease.ReleaseMutex()
+    $pairLease.Dispose()
 }

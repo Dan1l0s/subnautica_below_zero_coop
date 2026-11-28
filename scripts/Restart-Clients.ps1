@@ -28,7 +28,7 @@ try{
     Start-Client guest reload
     Wait-Signal host-crash-now
     $running.host.Kill();$running.host.WaitForExit();$running.Remove('host')
-    if($env:DIVELINK_QA_BASE -eq '1'){
+    if($env:DIVELINK_QA_BASE -eq '1' -or $env:DIVELINK_QA_GROUND -eq '1'){
         $running.guest.Kill();$running.guest.WaitForExit();$running.Remove('guest')
         Start-Client host crash
         Wait-Signal host-crash-locker
@@ -38,8 +38,9 @@ try{
         foreach($p in $running.Values){$p.Kill();$p.WaitForExit()}
         $running.Clear()
         Start-Client host after-removal
-        Wait-Signal host-removal-persisted
+        if($env:DIVELINK_QA_GROUND -eq '1'){Wait-Signal host-ground-rejoined}else{Wait-Signal host-removal-persisted}
         Start-Client guest after-removal
+        Wait-Signal host-removal-persisted
         Wait-Signal guest-removal-persisted
         return
     }

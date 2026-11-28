@@ -66,12 +66,12 @@ namespace BelowZeroDive
             if(fault||Time.realtimeSinceStartup<scanAt||Inventory.main==null)return;
             scanAt=Time.realtimeSinceStartup+2f;
             try{
-                Deliver();PublishBackpack();
+                Deliver();PublishBackpack();UpdateLoose();
                 if(store!=null)Scan();
                 else {
                     Clean(Inventory.main.container,false,"",0);
                     if(view!=null && link.Visible && command=="."){
-                        var offer=escrow.Offers.Values.FirstOrDefault(o=>!o.Done && o.World==view.world && ((Together&&o.Box==link.PeerProfile)||view.boxes.Any(b=>b.id==o.Box && Range(BoxPosition(b))<=25)));
+                        var offer=escrow.Offers.Values.FirstOrDefault(o=>!o.Done && o.World==view.world && (CargoStore.DropOwner(o.Box)||(Together&&o.Box==link.PeerProfile)||view.boxes.Any(b=>b.id==o.Box && Range(BoxPosition(b))<=25)));
                         if(offer!=null)SendOffer(offer,offer.Box);
                     }
                 }
@@ -178,7 +178,7 @@ namespace BelowZeroDive
             if(f.Length!=6||!CargoStore.Identifier(f[0])||f[1]!=store.World||!int.TryParse(f[4],out v))return;
             if(response.StartsWith(f[0]+",",StringComparison.Ordinal))return;
             response=f[0]+",no";
-            if(FriendCommand(diver,f,v))return;
+            if(GroundCommand(diver,f,v,pos) || FriendCommand(diver,f,v))return;
             BoxView box;
             if(!nearby.TryGetValue(f[2],out box)||!store.Shared(box.id)||(pos-BoxPosition(box)).sqrMagnitude>25)return;
             if(Construction.Active!=null && Construction.Active.IsRemoved(box.id))return;
@@ -234,7 +234,7 @@ namespace BelowZeroDive
             if(command=="." && !PreventRemoval(c))Request(id,id,0,"dismantle");
             return true;
         }
-        public void Dispose(){if(delivering!=null)driver.StopCoroutine(delivering);Close();if(input!=null)UnityEngine.Object.Destroy(input.gameObject);if(mirrors!=null)mirrors.Dispose();if(store!=null)store.Dispose();}
+        public void Dispose(){ClearLoose();if(delivering!=null)driver.StopCoroutine(delivering);Close();if(input!=null)UnityEngine.Object.Destroy(input.gameObject);if(mirrors!=null)mirrors.Dispose();if(store!=null)store.Dispose();}
     }
     [HarmonyPatch(typeof(ItemsContainer),"IItemsContainer.AllowedToRemove")]
     static class CargoQuarantine

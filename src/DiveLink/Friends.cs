@@ -18,7 +18,7 @@ namespace BelowZeroDive
         readonly HashSet<string> banned=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         uGUI_InputGroup input;
         static Vector3 Point(Position p){return new Vector3(p.X,p.Y,p.Z);}
-        bool Together {get{return link.Visible && (Point(link.Local)-Point(link.Remote)).sqrMagnitude<=25;}}
+        bool Together {get{return link.Visible && link.LocalAlive && link.RemoteAlive && (Point(link.Local)-Point(link.Remote)).sqrMagnitude<=25;}}
         void ConfigureFriends(string root){
             link.Profile=player;
             banDir=Path.Combine(root,"blocked");Directory.CreateDirectory(banDir);
@@ -162,7 +162,7 @@ namespace BelowZeroDive
         int consumedFrame=-1;
         static string Label(string spec){
             var f=spec.Split('!');string label=Language.main.Get(f[0]);
-            if(ItemData.Ration(f[0])|| (f.Length>1 && (f[1]=="V"||f[1]=="Preview")))return label;
+            if(ItemData.Fruit(f[0]) || ItemData.Ration(f[0])|| (f.Length>1 && (f[1]=="V"||f[1]=="Preview")))return label;
             if(f.Length==3)return label+" ("+(f[1]=="None"?"без батареи":Mathf.RoundToInt(ItemData.Amount(f[2])*100)+"%")+")";
             if(f.Length==2)return label+" ("+Mathf.RoundToInt(ItemData.Amount(f[1]))+")";
             return label;

@@ -60,7 +60,9 @@ namespace BelowZeroDive
         void Register(Component c,TechType tech){
             var uid=c.GetComponentInParent<PrefabIdentifier>();if(!uid||string.IsNullOrEmpty(uid.Id))return;
             string key=CargoStore.Id(uid.Id);Craft existing;
-            if(!list.TryGetValue(key,out existing)||existing.c!=c)list[key]=new Craft{id=key,c=c,tech=tech};
+            if(!list.TryGetValue(key,out existing)||existing.c!=c){
+                var craft=new Craft{id=key,c=c,tech=tech};list[key]=craft;BindHull(craft);
+            }else if(wrecks.Contains(key))DiscardWreck(key);
         }
         static bool IsModule(TechType tech){
             return tech==TechType.SeaTruckStorageModule || tech==TechType.SeaTruckSleeperModule ||
@@ -90,6 +92,8 @@ namespace BelowZeroDive
             return row+","+(front?SegmentKey(front.truckSegment):"-")+","+string.Join(":",ids.ToArray())+dock;
         }
         void Scan(){
+            OpenHulls();
+            foreach(var expired in hullIds.Keys.Where(h=>!h).ToArray())hullIds.Remove(expired);
             foreach(var c in UnityEngine.Object.FindObjectsOfType<SeaTruckMotor>())if(c.truckSegment && c.truckSegment.isMainCab)Register(c,TechType.SeaTruck);
             foreach(var segment in UnityEngine.Object.FindObjectsOfType<SeaTruckSegment>()){
                 var tech=CraftData.GetTechType(segment.gameObject);if(!segment.isMainCab && IsModule(tech))Register(segment,tech);
@@ -97,7 +101,7 @@ namespace BelowZeroDive
             foreach(var c in UnityEngine.Object.FindObjectsOfType<Hoverbike>())Register(c,TechType.Hoverbike);
             foreach(var c in UnityEngine.Object.FindObjectsOfType<Exosuit>())Register(c,TechType.Exosuit);
             foreach(var k in list.Where(pair=>!pair.Value.c).Select(pair=>pair.Key).ToArray())list.Remove(k);
-            catalogBytes=System.Text.Encoding.ASCII.GetBytes("-"+string.Join(";",list.Values.Select(Row).ToArray()));
+            catalogBytes=System.Text.Encoding.ASCII.GetBytes("-"+string.Join(";",list.Values.Select(v=>Row(v)+HullRow(v)).Concat(wrecks.Select(id=>"!"+id)).ToArray()));
         }
         readonly Dictionary<string,string> couplings=new Dictionary<string,string>();
         readonly Dictionary<string,bool> remotePower=new Dictionary<string,bool>();
@@ -241,7 +245,7 @@ namespace BelowZeroDive
             RecoverAndRecord();
             CheckWater();
             if(host){
-                foreach(var v in list.Values)if(v.helm.Driver!="" && (!link.Visible||v.helm.Driver!=link.PeerProfile||Now>=v.helm.Until)){v.helm.Clear();Freeze(v,false);}
+                foreach(var v in list.Values)if(v.helm.Driver!="" && (!link.Visible||!link.RemoteAlive||v.helm.Driver!=link.PeerProfile||Now>=v.helm.Until)){v.helm.Clear();Freeze(v,false);}
                 if(Time.realtimeSinceStartup>=nextScan){nextScan=Time.realtimeSinceStartup+1;Scan();}
             }else{
                 if(waiting && (Time.realtimeSinceStartup>deadline||!link.Visible))Reset(false);
@@ -301,7 +305,7 @@ namespace BelowZeroDive
                 if(UniqueIdentifier.TryGetIdentifier(uid,out old)&&old)obj=old.gameObject;
                 else{obj=UnityEngine.Object.Instantiate(task.GetResult(),p,q);var ident=obj.GetComponent<UniqueIdentifier>();if(!ident){UnityEngine.Object.Destroy(obj);yield break;}ident.Id=uid;}
                 var c=Get(obj,tech);if(!c)yield break;
-                list[id]=new Craft{id=id,c=c,tech=tech,spawned=true};Freeze(list[id],true);BindBins(id,list[id]);
+                list[id]=new Craft{id=id,c=c,tech=tech,spawned=true};Freeze(list[id],true);ApplyHull(list[id]);BindBins(id,list[id]);
             }finally{spawning.Remove(id);}
         }
         public bool SharedCab(SeaTruckSegment segment){
@@ -380,13 +384,15 @@ namespace BelowZeroDive
             var text=System.Text.Encoding.ASCII.GetString(bytes);if(text.Length<1||text[0]!='-')return;
             catalogIds.Clear();
             foreach(var row in text.Substring(1).Split(';')){
-                var f=row.Split(',');Vector3 p;Quaternion q;TechType tech;
+                if(row.Length==33 && row[0]=='!' && CargoStore.Identifier(row.Substring(1))){string id=row.Substring(1);wrecks.Add(id);DiscardWreck(id);continue;}
+                var values=row.Split('/');var f=values[0].Split(',');Vector3 p;Quaternion q;TechType tech;
                 if((f.Length!=3&&f.Length!=4&&f.Length!=5&&f.Length!=6)||!CargoStore.Identifier(f[0])||!Enum.TryParse(f[1],out tech)||(tech!=TechType.SeaTruck&&tech!=TechType.Hoverbike&&tech!=TechType.Exosuit&&!IsModule(tech))||!ReadPose(f[2],out p,out q))continue;
                 if(tech==TechType.SeaTruck && f.Length==4)remotePower[f[0]]=f[3]=="1";
                 if(IsModule(tech)){if((f.Length!=5 && !(f.Length==6 && tech==TechType.SeaTruckDockingModule)) || (f[3]!="-"&&!CargoStore.Identifier(f[3])))continue;couplings[f[0]]=f[3];binIds[f[0]]=f[4].Length==0?new string[0]:f[4].Split(':');}
                 if(tech==TechType.SeaTruckDockingModule && f.Length==6 && (f[5]=="-"||CargoStore.Identifier(f[5])))dockedSuits[f[0]]=f[5];
                 catalogIds.Add(f[0]);removedModules.Remove(f[0]);
-                Craft v;if(list.TryGetValue(f[0],out v)&&v.c){BindBins(f[0],v);if(v.c!=riding && v.id!=hostPilot && !(tech==TechType.Exosuit && v.c.GetComponent<Dockable>() && v.c.GetComponent<Dockable>().isDocked) && (!IsModule(tech)||f[3]=="-"))MoveCraft(v,p,q);}
+                if(values.Length==2)ReadHull(f[0],values[1]);
+                Craft v;if(list.TryGetValue(f[0],out v)&&v.c){ApplyHull(v);BindBins(f[0],v);if(v.c!=riding && v.id!=hostPilot && !(tech==TechType.Exosuit && v.c.GetComponent<Dockable>() && v.c.GetComponent<Dockable>().isDocked) && (!IsModule(tech)||f[3]=="-"))MoveCraft(v,p,q);}
                 else if(spawning.Add(f[0]))runner.StartCoroutine(Spawn(f[0],tech,p,q,world));
             }
             foreach(var id in couplings.Keys.Where(key=>!catalogIds.Contains(key)).ToArray()){
@@ -399,15 +405,17 @@ namespace BelowZeroDive
                 if(nextScan==0)return ".";
                 var pilot=list.Values.FirstOrDefault(v=>v.c && !IsModule(v.tech) && Occupied(v.c));
                 string motion=pilot==null?".":pilot.id+","+Pose(pilot.c.transform);
-                return catalog.Serve(remoteAck,()=>catalogBytes)+"~"+answer+"~"+motion+"~"+dockReply;
+                return catalog.Serve(remoteAck,()=>catalogBytes)+"~"+answer+"~"+motion+"~"+dockReply+"~"+hullAck;
             }
-            return catalog.Request+"~"+asked+"~"+nonce+"~"+(riding?Pose(riding.transform):".")+"~"+F(thrustSeconds)+"~"+dockRequest;
+            return catalog.Request+"~"+asked+"~"+nonce+"~"+(riding?Pose(riding.transform):".")+"~"+F(thrustSeconds)+"~"+dockRequest+"~"+hullRequest;
         }
         public void In(string data){
             if(world==null||data==".")return;var f=data.Split('~');
-            if(host && f.Length>=4 && f.Length<=6){
-                if(f.Length==6)DockCommand(f[5]);
+            if(host && f.Length>=4 && f.Length<=7){
+                if(f.Length==7)AcceptHullChange(f[6]);
+                if(f.Length>=6)DockCommand(f[5]);
                 remoteAck=f[0];answer=".";Craft v;
+                if(!link.RemoteAlive)return;
                 if(f[1]=="" && f[2]==""){
                     foreach(var craft in list.Values)if(craft.helm.Driver==link.PeerProfile){craft.helm.Clear();Freeze(craft,false);}
                     return;
@@ -431,8 +439,9 @@ namespace BelowZeroDive
                 if(renew && f[3]!="."){
                     Vector3 pos;Quaternion rot;if(ReadPose(f[3],out pos,out rot)&&(player-pos).sqrMagnitude<225&&(pos-v.c.transform.position).sqrMagnitude<900)MoveCraft(v,pos,rot);
                 }
-            }else if(!host && f.Length>=2 && f.Length<=4){
-                if(f.Length==4 && dockRequest.StartsWith(f[3]+",",StringComparison.Ordinal))dockRequest=".";
+            }else if(!host && f.Length>=2 && f.Length<=5){
+                if(f.Length==5)ConfirmHullChange(f[4]);
+                if(f.Length>=4 && dockRequest.StartsWith(f[3]+",",StringComparison.Ordinal))dockRequest=".";
                 hostPilot="";
                 if(f.Length>=3){
                     var motion=f[2].Split(',');Craft cab;Vector3 pos;Quaternion rot;

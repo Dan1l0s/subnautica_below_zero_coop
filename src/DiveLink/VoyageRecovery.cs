@@ -82,6 +82,9 @@ namespace BelowZeroDive
                 }
                 if(!string.IsNullOrEmpty(pendingSeat) && pendingSeat!="-"){
                     var f=pendingSeat.Split('|');Craft cab,part;Vector3 local;Quaternion rot;
+                    if(f.Length==3 && (wrecks.Contains(f[0]) || wrecks.Contains(f[1]))){
+                        pendingSeat=null;lastSeat="-";ReplaceRecord(Path.Combine(recoveryPath,"berth"),"-");return;
+                    }
                     if(f.Length!=3 || !ReadPose(f[2],out local,out rot)){pendingSeat=null;return;}
                     if(!list.TryGetValue(f[0],out cab)||!list.TryGetValue(f[1],out part)||!cab.c||!part.c)return;
                     var motor=cab.c as SeaTruckMotor;

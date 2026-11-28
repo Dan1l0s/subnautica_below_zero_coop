@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -86,7 +86,8 @@ namespace BelowZeroDive
                 File.Move(tmp,path);
             }finally{if(File.Exists(tmp))File.Delete(tmp);}
         }
-        static bool Owner(string owner){return owner.Length==33 && (owner[0]=='B'||owner[0]=='P'||owner[0]=='N') && Identifier(owner.Substring(1));}
+        internal static bool DropOwner(string value){return value!=null && value.Length==33 && value[0]=='D' && Identifier(value.Substring(1));}
+        static bool Owner(string owner){return owner.Length==33 && (owner[0]=='B'||owner[0]=='P'||owner[0]=='N'||owner[0]=='D') && Identifier(owner.Substring(1));}
         bool CanApply(string id,string kind,string from,string to,int v){
             if(!Identifier(id)||!Mineral(kind)||!Owner(to)||from==to||v<0||v==int.MaxValue)return false;
             CargoItem item=Find(id);

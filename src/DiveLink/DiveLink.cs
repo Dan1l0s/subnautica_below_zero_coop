@@ -16,8 +16,14 @@ namespace BelowZeroDive
     {
         static int port = 28546;
         public static int Port {get{return port;}}
-        const int PacketSize = 60;
-        public const int MaxPayload = 4096-PacketSize;
+        const byte ProtocolVersion = 6;
+        public bool LocalAlive=true;
+        public bool RemoteAlive {get;private set;}
+        const int PacketSize = 62;
+        const int ChunkSize = 1100;
+        string[] pieces;
+        int receivedPieces;
+        public const int MaxPayload = 16*1024;
         readonly Stopwatch clock = Stopwatch.StartNew();
         readonly bool host;
         readonly byte[] key;
@@ -32,7 +38,7 @@ namespace BelowZeroDive
         public Func<string> Outgoing;
         public void Eject(bool ban){
             if(!host || peer==null)return;
-            var msg=new byte[PacketSize]; msg[0]=66;msg[1]=90;msg[2]=5;msg[3]=(byte)(ban?3:2);key.CopyTo(msg,4);
+            var msg=new byte[PacketSize]; msg[0]=66;msg[1]=90;msg[2]=ProtocolVersion;msg[3]=(byte)(ban?3:2);key.CopyTo(msg,4);
             try{socket.Send(msg,msg.Length,peer);}catch(SocketException){}
             using(var rand=RandomNumberGenerator.Create())rand.GetBytes(key);
             peer=null;PeerProfile=null;lastSeen=-1;lastSequence=-1;
@@ -92,37 +98,55 @@ namespace BelowZeroDive
                     if (err.SocketErrorCode == SocketError.ConnectionReset || err.SocketErrorCode == SocketError.WouldBlock) break;
                     throw;
                 }
-                if (p.Length < PacketSize || p.Length > PacketSize+MaxPayload || p[0] != 66 || p[1] != 90 || p[2] != 5) continue;
+                if (p.Length < PacketSize || p.Length > PacketSize+ChunkSize || p[0] != 66 || p[1] != 90 || p[2] != ProtocolVersion) continue;
                 if (peer != null && !peer.Equals(sender)) continue;
                 bool valid = true;
                 for (int n = 0; n < key.Length; n++) valid &= p[n + 4] == key[n];
                 if(!valid)continue;
                 if(!host && (p[3]==2 || p[3]==3)){Denied=p[3]==3?"Хост заблокировал доступ.":"Хост завершил ваше подключение.";lastSeen=-1;return;}
-                if(p[3]!=(host?0:1))continue;
+                if((p[3] & 127)!=(host?0:1))continue;
                 string profile=System.Text.Encoding.ASCII.GetString(p,28,32);Guid parsed;
                 if(!Guid.TryParseExact(profile,"N",out parsed)||(host && Admitted!=null && !Admitted(profile)))continue;
                 if(peer!=null && Visible && PeerProfile!=null && PeerProfile!=profile)continue;
                 int seq = BitConverter.ToInt32(p, 12);
                 var pos = new Position(BitConverter.ToSingle(p, 16), BitConverter.ToSingle(p, 20), BitConverter.ToSingle(p, 24));
-                if (!valid || seq <= lastSequence || !(Math.Abs(pos.X) < 100000 && Math.Abs(pos.Y) < 100000 && Math.Abs(pos.Z) < 100000)) continue;
+                if (!valid || (seq<lastSequence || seq==lastSequence && pieces==null) || !(Math.Abs(pos.X) < 100000 && Math.Abs(pos.Y) < 100000 && Math.Abs(pos.Z) < 100000)) continue;
+                int index=p[60],parts=p[61];
+                if(parts<1 || parts>(MaxPayload+ChunkSize-1)/ChunkSize || index>=parts ||
+                    (index+1<parts && p.Length!=PacketSize+ChunkSize) ||
+                    index*ChunkSize+p.Length-PacketSize>MaxPayload)continue;
+                if(seq!=lastSequence){pieces=new string[parts];receivedPieces=0;}
+                if(pieces==null || pieces.Length!=parts || pieces[index]!=null)continue;
                 peer = sender;PeerProfile=profile;
                 lastSeen = clock.ElapsedMilliseconds;
                 lastSequence = seq;
-                Remote = pos;
-                if (Incoming != null) Incoming(System.Text.Encoding.ASCII.GetString(p, PacketSize, p.Length - PacketSize));
+                Remote = pos;RemoteAlive=(p[3] & 128)==0;
+                pieces[index]=System.Text.Encoding.ASCII.GetString(p,PacketSize,p.Length-PacketSize);
+                if(++receivedPieces==parts){
+                    var content=string.Concat(pieces);pieces=null;
+                    if(Incoming!=null)Incoming(content);
+                }
             }
             if (peer == null) return;
             byte[] extension = System.Text.Encoding.ASCII.GetBytes(Outgoing == null ? string.Empty : Outgoing());
-            byte[] packet = new byte[PacketSize + extension.Length];
-            extension.CopyTo(packet, PacketSize);
-            packet[0] = 66; packet[1] = 90; packet[2] = 5; packet[3] = (byte)(host ? 1 : 0);
-            key.CopyTo(packet, 4);
-            BitConverter.GetBytes(++sequence).CopyTo(packet, 12);
-            BitConverter.GetBytes(local.X).CopyTo(packet, 16);
-            BitConverter.GetBytes(local.Y).CopyTo(packet, 20);
-            BitConverter.GetBytes(local.Z).CopyTo(packet, 24);
-            System.Text.Encoding.ASCII.GetBytes(Profile).CopyTo(packet,28);
-            socket.Send(packet, packet.Length, peer);
+            if(extension.Length>MaxPayload)extension=new byte[0];
+            int partsToSend=Math.Max(1,(extension.Length+ChunkSize-1)/ChunkSize);
+            byte[] header=new byte[PacketSize];
+            header[0]=66;header[1]=90;header[2]=ProtocolVersion;header[3]=(byte)((host?1:0) | (LocalAlive?0:128));
+            key.CopyTo(header,4);
+            BitConverter.GetBytes(++sequence).CopyTo(header,12);
+            BitConverter.GetBytes(local.X).CopyTo(header,16);
+            BitConverter.GetBytes(local.Y).CopyTo(header,20);
+            BitConverter.GetBytes(local.Z).CopyTo(header,24);
+            System.Text.Encoding.ASCII.GetBytes(Profile).CopyTo(header,28);
+            header[61]=(byte)partsToSend;
+            for(int i=0;i<partsToSend;i++){
+                int offset=i*ChunkSize,length=Math.Min(ChunkSize,extension.Length-offset);
+                var packet=new byte[PacketSize+length];
+                header.CopyTo(packet,0);packet[60]=(byte)i;
+                Buffer.BlockCopy(extension,offset,packet,PacketSize,length);
+                socket.Send(packet,packet.Length,peer);
+            }
         }
 
         public void Dispose() { socket.Close(); }

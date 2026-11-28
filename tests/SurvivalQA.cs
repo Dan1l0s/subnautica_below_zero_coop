@@ -1,0 +1,368 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Collections;
+using UnityEngine;
+using HarmonyLib;
+using BelowZeroDive;
+
+public partial class PairQA {
+    static bool WeatherLease(){
+        var type=AccessTools.TypeByName("BelowZeroDive.Expedition");
+        var weather=AccessTools.Field(type,"Weather").GetValue(AccessTools.Field(type,"Active").GetValue(null));
+        return (bool)AccessTools.PropertyGetter(weather.GetType(),"FollowsHost").Invoke(weather,null);
+    }
+    IEnumerator GroundRollback(string phase){
+        var own=role=="guest"?TechType.Quartz:TechType.Battery;
+        var other=role=="guest"?"host":"guest";
+        var bag=Inventory.main.container;
+        var state=AccessTools.Field(typeof(LooseCargo),"state");
+        if(phase=="new"){
+            yield return EquipDiveTank();
+            Player.main.SetPosition(site+(role=="host"?Vector3.right:Vector3.left));
+            var prefab=CraftData.GetPrefabForTechTypeAsync(own,false);yield return prefab;
+            var item=CraftData.InstantiateFromPrefab(prefab.GetResult(),own,true).GetComponent<Pickupable>();
+            if(own==TechType.Battery)item.GetComponent<Battery>().charge=37;
+            item.Pickup(false);bag.AddItem(item);
+            File.WriteAllText(Path.Combine(signals,role+"-original"),item.GetComponent<UniqueIdentifier>().Id);
+            var image=new Texture2D(2,2);
+            yield return SaveLoadManager.main.SaveToTemporaryStorageAsync(image);Destroy(image);
+            yield return SaveLoadManager.main.SaveToDeepStorageAsync();
+            Signal(role+"-baseline-saved");
+            while(!Has(other+"-baseline-saved"))yield return null;
+            Signal(role+"-pass");Application.Quit();yield break;
+        }
+        string raw=File.ReadAllText(Path.Combine(signals,role+"-original"));
+        if(phase=="reload"){
+            Signal(role+"-reload-berth");
+            while(!Has(other+"-reload-berth"))yield return null;
+            var item=bag.GetItems(own).First(x=>x.item.GetComponent<UniqueIdentifier>().Id==raw).item;
+            if(!(bool)AccessTools.Method(typeof(Inventory),"InternalDropItem").Invoke(Inventory.main,new object[]{item,true,false}))throw new Exception("Cannot drop restored item");
+            while(FindObjectsOfType<LooseCargo>().Length!=2)yield return null;
+            Signal(role+"-floor-committed");
+            while(!Has(other+"-floor-committed"))yield return null;
+            if(role=="host")Signal("host-crash-now");
+            yield break;
+        }
+        if(phase=="crash"){
+            if(role=="host")Signal("host-crash-locker");
+            while(FindObjectsOfType<LooseCargo>().Length!=2)yield return null;
+            if(bag.GetCount(own)!=0)throw new Exception("Native rollback duplicated original "+own);
+            Signal(role+"-floor-reloaded");
+            while(!Has(other+"-floor-reloaded"))yield return null;
+            string id=CargoStore.Id(File.ReadAllText(Path.Combine(signals,other+"-original")));
+            var cargo=FindObjectsOfType<LooseCargo>().First(c=>((ItemView)state.GetValue(c)).id==id);
+            Player.main.SetPosition(cargo.transform.position+Vector3.up);
+            var target=role=="guest"?TechType.Battery:TechType.Quartz;
+            cargo.OnHandClick(Player.main.GetComponent<GUIHand>());
+            cargo.OnHandClick(Player.main.GetComponent<GUIHand>());
+            while(bag.GetCount(target)!=1)yield return null;
+            Signal(role+"-recovery-pass");yield break;
+        }
+        if(role=="host")Signal("host-ground-rejoined");
+        if(role=="guest")while(!Has("host-ground-rejoined"))yield return null;
+        var wanted=role=="guest"?TechType.Battery:TechType.Quartz;
+        float end=Time.realtimeSinceStartup+30;
+        while((bag.GetCount(wanted)!=1 || bag.GetCount(own)!=0) && Time.realtimeSinceStartup<end)yield return null;
+        yield return new WaitForSecondsRealtime(3);
+        if(bag.GetCount(wanted)!=1 || bag.GetCount(own)!=0 || FindObjectsOfType<LooseCargo>().Length!=0)throw new Exception("Loose cargo rollback mismatch "+role);
+        if(wanted==TechType.Battery && Mathf.Abs(bag.GetItems(wanted).First().item.GetComponent<Battery>().charge-37)>.01f)throw new Exception("Rollback changed battery charge");
+        Signal(role+"-removal-persisted");
+    }
+    IEnumerator GroundItems(){
+        yield return EquipDiveTank();
+        while(!Has("host-ready")||!Has("guest-ready"))yield return null;
+        Player.main.SetPosition(site+(role=="host"?Vector3.right:Vector3.left));
+        yield return new WaitForSecondsRealtime(1);
+        var kind=role=="host"?TechType.Quartz:TechType.Battery;
+        var asset=CraftData.GetPrefabForTechTypeAsync(kind,false);yield return asset;
+        var obj=CraftData.InstantiateFromPrefab(asset.GetResult(),kind,true);
+        if(kind==TechType.Battery)obj.GetComponent<Battery>().charge=37;
+        var pickup=obj.GetComponent<Pickupable>();pickup.Pickup(false);
+        int count=Inventory.main.container.GetCount(kind);
+        Inventory.main.container.AddItem(pickup);
+        var uid=CargoStore.Id(obj.GetComponent<UniqueIdentifier>().Id);
+        File.WriteAllText(Path.Combine(signals,role+"-drop-id"),uid);
+        var drop=AccessTools.Method(typeof(Inventory),"InternalDropItem");
+        if(!(bool)drop.Invoke(Inventory.main,new object[]{pickup,true,false}) || Inventory.main.container.GetCount(kind)!=count)
+            throw new Exception("Native backpack did not commit drop "+kind);
+        var other=role=="host"?"guest":"host";
+        while(!Has(other+"-drop-id"))yield return null;
+        string desired=File.ReadAllText(Path.Combine(signals,other+"-drop-id"));
+        var partnerItem=role=="host"?TechType.Battery:TechType.Quartz;
+        int before=Inventory.main.container.GetCount(partnerItem);
+        float end=Time.realtimeSinceStartup+16;
+        LooseCargo target=null;
+        var state=AccessTools.Field(typeof(LooseCargo),"state");
+        while(!target && Time.realtimeSinceStartup<end){
+            target=FindObjectsOfType<LooseCargo>().FirstOrDefault(t=>((ItemView)state.GetValue(t)).id==desired);
+            yield return null;
+        }
+        if(!target || target.GetComponentsInChildren<MeshRenderer>().Length==0)throw new Exception("Physical pickup not visible "+partnerItem);
+        Player.main.SetPosition(target.transform.position+Vector3.back*1.2f);
+        MainCameraControl.main.LookAt(target.transform.position);
+        Signal(role+"-sees-ground-item");
+        while(!Has("host-sees-ground-item")||!Has("guest-sees-ground-item"))yield return null;
+        yield return new WaitForSecondsRealtime(2);
+        target.OnHandClick(Player.main.GetComponent<GUIHand>());
+        target.OnHandClick(Player.main.GetComponent<GUIHand>());
+        end=Time.realtimeSinceStartup+15;
+        while(Inventory.main.container.GetCount(partnerItem)==before && Time.realtimeSinceStartup<end)yield return null;
+        if(Inventory.main.container.GetCount(partnerItem)!=before+1)throw new Exception("Loose item was lost or duplicated");
+        if(partnerItem==TechType.Battery && !Inventory.main.container.GetItems(partnerItem).Any(x=>Math.Abs(x.item.GetComponent<Battery>().charge-37)<.01f))throw new Exception("Loose battery lost charge");
+        yield return new WaitForSecondsRealtime(3);
+        if(FindObjectsOfType<LooseCargo>().Any(t=>((ItemView)state.GetValue(t)).id==desired))throw new Exception("Claimed drop still visible");
+        Signal(role+"-recovered-item");
+        while(!Has("host-recovered-item") || !Has("guest-recovered-item"))yield return null;
+        Signal(role+"-pass");
+    }
+    IEnumerator FruitTrip(){
+        yield return EquipDiveTank();
+        while(!Has("host-ready")||!Has("guest-ready"))yield return null;
+        var land=new Vector3(-305,19,263);
+        Player.main.SetPosition(land+Vector3.up*2);AccessTools.Method(typeof(Player),"OnPlayerPositionCheat").Invoke(Player.main,null);
+        if(role=="host")DayNightCycle.main.SetDayNightTime(.45f);
+        yield return new WaitForSecondsRealtime(5);
+        if(role=="host"){
+            RaycastHit hit;
+            if(!Physics.Raycast(land+Vector3.forward*4+Vector3.up*8,Vector3.down,out hit,30,~0,QueryTriggerInteraction.Ignore))throw new Exception("Missing ground at pepper site");
+            File.WriteAllText(Path.Combine(signals,"pepper-site"),JsonUtility.ToJson(hit.point));
+        }
+        while(!Has("pepper-site"))yield return null;
+        var point=JsonUtility.FromJson<Vector3>(File.ReadAllText(Path.Combine(signals,"pepper-site")));
+        var asset=CraftData.GetPrefabForTechTypeAsync(TechType.HeatFruitPlant,false);yield return asset;
+        var tree=Instantiate(asset.GetResult(),point,Quaternion.identity);
+        var plant=tree.GetComponentInChildren<FruitPlant>(true);
+        if(!plant)throw new Exception("Pepper plant prefab has no fruit producer");
+        yield return new WaitForSecondsRealtime(1);
+        if(plant.fruits==null || plant.fruits.Length==0)throw new Exception("Pepper plant has no harvestable fruit");
+        plant.fruitSpawnEnabled=true;plant.fruitSpawnInterval=14;
+        var fruit=plant.fruits.First(f=>f && !f.destroyOnPicked && ItemData.Fruit(f.pickTech.ToString()));
+        fruit.SetPickedState(false);
+        var bag=Inventory.main.container;int before=bag.GetCount(fruit.pickTech);
+        Player.main.SetPosition(point+new Vector3(role=="host"?1.5f:-1.5f,1.1f,-2.3f));
+        MainCameraControl.main.LookAt(fruit.transform.position);
+        yield return new WaitForSecondsRealtime(1);
+        MainCameraControl.main.LookAt(fruit.transform.position);
+        Signal(role+"-plant-ready");
+        while(!Has("host-plant-ready")||!Has("guest-plant-ready"))yield return null;
+        fruit.OnHandClick(Player.main.GetComponent<GUIHand>());
+        float until=Time.realtimeSinceStartup+9;
+        while(!fruit.GetPickedState() && Time.realtimeSinceStartup<until)yield return null;
+        if(!fruit.GetPickedState())throw new Exception("Shared pepper remained on stem");
+        yield return new WaitForSecondsRealtime(4);
+        File.WriteAllText(Path.Combine(signals,role+"-first-fruit"),(bag.GetCount(fruit.pickTech)-before).ToString());
+        while(!Has("host-first-fruit") || !Has("guest-first-fruit"))yield return null;
+        if(int.Parse(File.ReadAllText(Path.Combine(signals,"host-first-fruit")))+int.Parse(File.ReadAllText(Path.Combine(signals,"guest-first-fruit")))!=1)throw new Exception("One fruit produced multiple awards");
+        until=Time.realtimeSinceStartup+25;
+        while(fruit.GetPickedState() && Time.realtimeSinceStartup<until)yield return null;
+        if(fruit.GetPickedState())throw new Exception("Harvested fruit did not regrow");
+        Signal(role+"-regrown");
+        while(!Has("host-regrown") || !Has("guest-regrown"))yield return null;
+        if(bag.GetCount(fruit.pickTech)==before)fruit.OnHandClick(Player.main.GetComponent<GUIHand>());
+        until=Time.realtimeSinceStartup+12;
+        while((!fruit.GetPickedState() || bag.GetCount(fruit.pickTech)!=before+1) && Time.realtimeSinceStartup<until)yield return null;
+        if(!fruit.GetPickedState() || bag.GetCount(fruit.pickTech)!=before+1)throw new Exception("Second harvest did not reach other backpack");
+        var pair=plant.fruits.Where(f=>f && f!=fruit && !f.destroyOnPicked && ItemData.Fruit(f.pickTech.ToString())).Take(2).ToArray();
+        if(pair.Length==2){
+            plant.fruitSpawnInterval=7;
+            if(role=="host"){
+                foreach(var next in pair){next.SetPickedState(false);next.OnHandClick(Player.main.GetComponent<GUIHand>());}
+            }
+            until=Time.realtimeSinceStartup+5;
+            while(pair.Any(f=>!f.GetPickedState()) && Time.realtimeSinceStartup<until)yield return null;
+            if(pair.Any(f=>!f.GetPickedState()))throw new Exception("Concurrent harvest of two stems missing");
+            until=Time.realtimeSinceStartup+40;
+            while(pair.All(f=>f.GetPickedState()) && Time.realtimeSinceStartup<until)yield return null;
+            if(pair.Count(f=>!f.GetPickedState())!=1)throw new Exception("Both fruits returned in one regrowth period");
+            while(pair.Any(f=>f.GetPickedState()) && Time.realtimeSinceStartup<until)yield return null;
+            if(pair.Any(f=>f.GetPickedState()))throw new Exception("Second stem failed to regrow");
+            Signal(role+"-two-stems-regrown");
+        }
+        Signal(role+"-pass");
+    }
+    IEnumerator BedTrip(){
+        yield return EquipDiveTank();
+        while(!Has("host-ready") || !Has("guest-ready"))yield return null;
+        var beach=new Vector3(-305,19,263);
+        Player.main.SetPosition(beach+Vector3.up);
+        AccessTools.Method(typeof(Player),"OnPlayerPositionCheat").Invoke(Player.main,null);
+        yield return new WaitForSecondsRealtime(6);
+        var origin=Player.main.transform.position+Vector3.forward*2;
+        var asset=CraftData.GetPrefabForTechTypeAsync(TechType.Bed1,false);yield return asset;
+        var obj=Instantiate(asset.GetResult(),origin,Quaternion.identity);
+        var bed=obj.GetComponentInChildren<Bed>(true);
+        var c=obj.GetComponentInChildren<Constructable>();
+        if(c)c.SetState(true);
+        Player.main.SetPosition(origin+Vector3.right*1.3f+Vector3.up*.5f);
+        Player.main.timeLastSleep=-100000;
+        MainCameraControl.main.LookAt(origin);
+        yield return new WaitForSecondsRealtime(1);
+        Signal(role+"-beside-bed");
+        while(!Has("host-beside-bed")||!Has("guest-beside-bed"))yield return null;
+        var hand=Player.main.GetComponent<GUIHand>();
+        if(role=="guest"){
+            bed.OnHandClick(hand);yield return new WaitForSecondsRealtime(1);
+            if(Player.main.cinematicModeActive || DayNightCycle.main.IsInSkipTimeMode())throw new Exception("One player advanced the clock");
+            Signal("guest-voted");
+        }else{
+            while(!Has("guest-voted"))yield return null;
+            bed.OnHandClick(hand);
+        }
+        float limit=Time.realtimeSinceStartup+15;
+        while(!DayNightCycle.main.IsInSkipTimeMode() && Time.realtimeSinceStartup<limit)yield return null;
+        if(!DayNightCycle.main.IsInSkipTimeMode())throw new Exception("Native sleep did not begin "+role+" at "+Player.main.transform.position+" bed "+origin+" underwater="+Player.main.IsUnderwater());
+        Signal(role+"-asleep");
+        double start=DayNightCycle.main.timePassed;
+        limit=Time.realtimeSinceStartup+20;
+        while((Player.main.cinematicModeActive || DayNightCycle.main.IsInSkipTimeMode()) && Time.realtimeSinceStartup<limit)yield return null;
+        if(Player.main.cinematicModeActive || DayNightCycle.main.timePassed-start<60 || !Player.main.IsAlive())throw new Exception("Wake failed or clock did not advance");
+        Signal(role+"-awake");
+        while(!Has("host-awake") || !Has("guest-awake"))yield return null;
+        Signal(role+"-pass");
+    }
+    IEnumerator SurvivalRespawn(){
+        yield return EquipDiveTank();
+        while(!Has("host-ready")||!Has("guest-ready"))yield return null;
+        var network=(DiveLink)AccessTools.Field(typeof(SharedStation),"link").GetValue(SharedStation.Active);
+        Base habitat=null;yield return CreateHabitat(b=>habitat=b);
+        var home=habitat.GetComponent<SubRoot>();
+        if(!home.GetRespawnPoint()){
+            var berth=new GameObject("QA respawn berth");berth.transform.SetParent(home.transform,false);
+            berth.transform.position=habitat.GridToWorld(new Int3(1,1,1))+Vector3.up;berth.AddComponent<RespawnPoint>();
+        }
+        foreach(string victim in new[]{"guest","host"}){
+            var player=Player.main;
+            player.ExitCurrentInterior();
+            AccessTools.Method(typeof(Player),"TrySetRespawnPoint").Invoke(player,new object[]{home});
+            Player.main.SetPosition(site+(role=="host"?Vector3.right:Vector3.left));
+            int original=Inventory.main.container.GetCount(TechType.Quartz);
+            if(role==victim){
+                var prefab=CraftData.GetPrefabForTechTypeAsync(TechType.Quartz,false);yield return prefab;
+                for(int i=0;i<3;i++){
+                    var mineral=CraftData.InstantiateFromPrefab(prefab.GetResult(),TechType.Quartz,true).GetComponent<Pickupable>();
+                    mineral.Pickup(false);Inventory.main.container.AddItem(mineral);mineral.destroyOnDeath=true;
+                }
+                yield return new WaitForSecondsRealtime(1);
+                player.liveMixin.TakeDamage(player.liveMixin.maxHealth*2,player.transform.position,DamageType.Normal,null);
+                if(player.IsAlive())throw new Exception("Expected native death");
+                while(!Has(victim+"-death-observed"))yield return null;
+                float until=Time.realtimeSinceStartup+30;
+                while((!Player.main.IsAlive() || Player.main.cinematicModeActive || Player.main.liveMixin.health<=0) && Time.realtimeSinceStartup<until)yield return null;
+                if(!Player.main.IsAlive() || Player.main.liveMixin.health<=0)throw new Exception("Native respawn failed");
+                int lost=original+3-Inventory.main.container.GetCount(TechType.Quartz);
+                if(lost<1 || lost>original+3)throw new Exception("Native death did not drop quartz "+lost);
+                File.WriteAllText(Path.Combine(signals,victim+"-lost-quartz"),lost.ToString());
+                Signal(victim+"-revived");
+            }else{
+                float until=Time.realtimeSinceStartup+12;
+                while(network.RemoteAlive && Time.realtimeSinceStartup<until)yield return null;
+                if(network.RemoteAlive || !network.Visible || !player.IsAlive())throw new Exception("Remote death state missing");
+                Signal(victim+"-death-observed");
+                while(!Has(victim+"-revived") || !network.RemoteAlive)yield return null;
+                int lost=int.Parse(File.ReadAllText(Path.Combine(signals,victim+"-lost-quartz")));
+                var type=AccessTools.Field(typeof(LooseCargo),"kind");
+                until=Time.realtimeSinceStartup+35;
+                while(Inventory.main.container.GetCount(TechType.Quartz)<original+lost && Time.realtimeSinceStartup<until){
+                    foreach(var cargo in FindObjectsOfType<LooseCargo>())if((TechType)type.GetValue(cargo)==TechType.Quartz){
+                        Player.main.SetPosition(cargo.transform.position+Vector3.up);
+                        cargo.OnHandClick(Player.main.GetComponent<GUIHand>());
+                    }
+                    yield return new WaitForSecondsRealtime(.6f);
+                }
+                if(Inventory.main.container.GetCount(TechType.Quartz)!=original+lost)throw new Exception("Death scatter pickup mismatch "+victim+" lost="+lost);
+                Signal(victim+"-death-loot-recovered");
+            }
+            Signal(role+"-survived-"+victim);
+            while(!Has("host-survived-"+victim)||!Has("guest-survived-"+victim))yield return null;
+        }
+        Signal(role+"-pass");
+    }
+    IEnumerator ResearchTrip(){
+        yield return EquipDiveTank();
+        while(!Has("host-ready") || !Has("guest-ready"))yield return null;
+        var manager=WeatherManager.main;
+        while(manager.GetTargetWeather()==null || !manager.GetCurrentWeatherProfile())yield return null;
+        if(role=="host"){
+            var data=manager.allWeatherEventDatas.First(e=>e && e.parameters!=null && e.parameters.snowIntensity>.1f);
+            manager.ActivateScriptedWeatherEvent(data,false);
+            File.WriteAllText(Path.Combine(signals,"forecast"),data.weatherId);
+        }else{
+            while(!Has("forecast"))yield return null;
+            float limit=Time.realtimeSinceStartup+15;
+            string eventName=File.ReadAllText(Path.Combine(signals,"forecast"));
+            while((manager.GetTargetWeather().eventData.weatherId!=eventName || !WeatherLease()) && Time.realtimeSinceStartup<limit)yield return null;
+            if(manager.GetTargetWeather().eventData.weatherId!=eventName || !WeatherLease())
+                throw new Exception("Forecast mismatch "+eventName+" / "+manager.GetTargetWeather().eventData.weatherId+" profile="+manager.GetCurrentWeatherProfile().name);
+            Signal("guest-weather");
+        }
+        while(!Has("guest-weather"))yield return null;
+        var scanAsset=CraftData.GetPrefabForTechTypeAsync(TechType.Scanner,false);yield return scanAsset;
+        var handTool=CraftData.InstantiateFromPrefab(scanAsset.GetResult(),TechType.Scanner,true).GetComponent<ScannerTool>();
+        var toolItem=handTool.GetComponent<Pickupable>();toolItem.Pickup(false);
+        var slot=Inventory.main.container.AddItem(toolItem);
+        Inventory.main.quickSlots.DeselectImmediate();
+        if(Inventory.main.quickSlots.GetSlotBinding(0)!=TechType.Scanner)Inventory.main.quickSlots.Bind(0,slot);
+        Inventory.main.quickSlots.SelectImmediate(0);
+        yield return new WaitForSecondsRealtime(1);
+        if(Inventory.main.GetHeldTool()!=handTool)throw new Exception("Scanner not equipped");
+        if(handTool.GetComponent<EnergyMixin>().IsDepleted())yield return handTool.GetComponent<EnergyMixin>().SpawnDefaultAsync(1f,new TaskResult<bool>());
+        TechType kind=TechType.SeaglideFragment;
+        var entry=PDAScanner.GetEntryData(kind);
+        if(entry==null || entry.totalFragments<2 || KnownTech.Contains(entry.blueprint))throw new Exception("Invalid starting blueprint "+kind);
+        var asset=CraftData.GetPrefabForTechTypeAsync(kind,false);yield return asset;
+        for(int i=0;i<entry.totalFragments;i++){
+            var point=site+Vector3.forward*(2+i*2);
+            var obj=Instantiate(asset.GetResult(),point,Quaternion.identity);
+            Player.main.SetPosition(point+Vector3.back*2+Vector3.up*.25f);
+            MainCameraControl.main.LookAt(point);
+            yield return new WaitForSecondsRealtime(1);
+            if(role==(i%2==0?"guest":"host")){
+                PDAScanner.scanTarget.Initialize(obj);
+                float end=Time.realtimeSinceStartup+12;
+                PDAScanner.Result r;
+                do{if(PDAScanner.scanTarget.gameObject!=obj)PDAScanner.scanTarget.Initialize(obj);
+                    r=(PDAScanner.Result)AccessTools.Method(typeof(ScannerTool),"Scan").Invoke(handTool,null);if(r==PDAScanner.Result.Done || r==PDAScanner.Result.Researched)break;yield return null;}while(Time.realtimeSinceStartup<end);
+                if(r!=PDAScanner.Result.Done && r!=PDAScanner.Result.Researched)throw new Exception("Native scan failed "+r+" "+PDAScanner.scanTarget.techType+" charge="+handTool.GetComponent<EnergyMixin>().charge+" drawn="+handTool.isDrawn+" progress="+PDAScanner.scanTarget.progress);
+                Signal("scan-"+i);
+            }else{
+                while(!Has("scan-"+i))yield return null;
+            }
+            float until=Time.realtimeSinceStartup+12;
+            PDAScanner.Entry partial;
+            if(i+1<entry.totalFragments){
+                while((!PDAScanner.GetPartialEntryByKey(kind,out partial) || partial.unlocked!=i+1) && Time.realtimeSinceStartup<until)yield return null;
+                if(!PDAScanner.GetPartialEntryByKey(kind,out partial) || partial.unlocked!=i+1)throw new Exception("Missing shared fragment "+i);
+                if(obj){PDAScanner.scanTarget.Initialize(obj);if(PDAScanner.Scan()!=PDAScanner.Result.Known)throw new Exception("Duplicate fragment accepted");}
+            }else{
+                while(!KnownTech.Contains(entry.blueprint) && Time.realtimeSinceStartup<until)yield return null;
+                if(!KnownTech.Contains(entry.blueprint) || !PDAScanner.ContainsCompleteEntry(kind))throw new Exception("Missing shared blueprint");
+            }
+            Signal(role+"-confirmed-"+i);
+            while(!Has("host-confirmed-"+i) || !Has("guest-confirmed-"+i))yield return null;
+        }
+        Player.main.SetPosition(site+(role=="host"?Vector3.right:Vector3.left));
+        MainCameraControl.main.LookAt(site+(role=="host"?Vector3.left:Vector3.right)+Vector3.up*.4f);
+        yield return new WaitForSecondsRealtime(1);
+        var station=SharedStation.Active;
+        var network=(DiveLink)AccessTools.Field(typeof(SharedStation),"link").GetValue(station);
+        AccessTools.Method(typeof(SharedStation),"Open").Invoke(station,new object[]{network.PeerProfile});
+        int before=Inventory.main.container.GetCount(TechType.Scanner);
+        if(!station.ShowsPanel)throw new Exception("Partner backpack closed");
+        Signal(role+"-bag-open");
+        while(!Has("host-bag-open")||!Has("guest-bag-open"))yield return null;
+        yield return new WaitForSecondsRealtime(2);
+        if(role=="host"){
+            Inventory.main.quickSlots.DeselectImmediate();
+            AccessTools.Method(typeof(SharedStation),"OfferNative").Invoke(station,new object[]{toolItem,network.PeerProfile});
+        }
+        float expiry=Time.realtimeSinceStartup+12;
+        int expected=before+(role=="host"?-1:1);
+        while(Inventory.main.container.GetCount(TechType.Scanner)!=expected && Time.realtimeSinceStartup<expiry)yield return null;
+        if(Inventory.main.container.GetCount(TechType.Scanner)!=expected)throw new Exception("Scanner handoff failed");
+        yield return new WaitForSecondsRealtime(2);
+        AccessTools.Method(typeof(SharedStation),"Close").Invoke(station,null);
+        Signal(role+"-handed-scanner");
+        Signal(role+"-pass");
+    }
+}

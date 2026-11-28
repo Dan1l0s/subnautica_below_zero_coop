@@ -10,9 +10,10 @@ using UnityEngine;
 namespace BelowZeroDive
 {
     // Only host unlocks and discoveries made during this expedition enter the shared set.
-    internal sealed class Expedition
+    internal sealed partial class Expedition
     {
         internal static Expedition Active;
+        internal readonly SharedWeather Weather=new SharedWeather();
         readonly bool host;
         readonly DiveLink link;
         readonly string slot;
@@ -35,14 +36,15 @@ namespace BelowZeroDive
         }
         void Bind(string id){
             if(world==id)return;
-            world=null;discoveries.Clear();payload=null;ack=",0";stream=new SnapshotStream();
+            world=null;bodyParts.Clear();scanned.Clear();baseline.Clear();discoveries.Clear();payload=null;ack=",0";stream=new SnapshotStream();
             if(!CargoStore.Identifier(id) || !SaveLoadManager.main || SaveLoadManager.main.isLoading || WaitScreen.IsWaiting ||
                 !Story.StoryGoalManager.main || Story.StoryGoalManager.main.completedGoals==null)return;
             IndexStoryFlags(Story.StoryGoalManager.main);
             record=Path.Combine(BepInEx.Paths.ConfigPath,"DiveLink",slot,"expedition",id,host?"host.tech":"guest.tech");
             if(File.Exists(record))foreach(string n in Decode(File.ReadAllText(record)))discoveries.Add(n);
             if(host){
-                foreach(string n in discoveries)Apply(n);
+                if(!discoveries.Any(k=>k.StartsWith("B") || k.StartsWith("F")))SeedFragments();
+                foreach(string n in discoveries.ToArray())Apply(n);
                 foreach(string goal in Story.StoryGoalManager.main.completedGoals)
                     if(SharedStoryGoal(goal))discoveries.Add("S"+goal);
                 foreach(var tech in KnownTech.GetTech())discoveries.Add(((int)tech).ToString(culture));
@@ -52,6 +54,7 @@ namespace BelowZeroDive
                     if(Valid(page))discoveries.Add(page);
                 }
             }
+            else foreach(string key in discoveries)if(key[0]=='A' || key[0]=='F')Apply(key);
             world=id;
         }
         static readonly System.Reflection.FieldInfo alanName=AccessTools.Field(typeof(Story.StoryGoalManager),"alanNameGoal");
@@ -76,7 +79,7 @@ namespace BelowZeroDive
             if(m.itemGoalTracker && m.itemGoalTracker.goalData)AddFlags(m.itemGoalTracker.goalData.goals);
         }
         static readonly HashSet<string> sanctuaryMilestones=new HashSet<string>(StringComparer.Ordinal){
-            "Log_Cine_MeetAl_P3_MainChamber","Log_Cine_MeetAl_P5_Component","DisableSanctuaryForceField"
+            "Log_Cine_MeetAl_P3_MainChamber","Log_Cine_MeetAl_P5_Component","DisableSanctuaryForceField","PrecursorPartsCollected","BeginPrecursorNPCTransfer","OnFabricatePrecursorNPC","Log_Alan_BodyTerminal","Log_Alan_BodyScan_PostTransfer"
         };
         internal static bool SharedStoryGoal(string goal){
             var manager=Story.StoryGoalManager.main;
@@ -85,6 +88,8 @@ namespace BelowZeroDive
         }
         static bool Valid(string word){
             if(word.Length==0 || word.Length>160)return false;
+            if(word[0]=='A')return BodyPart(word);
+            if(word[0]=='F' || word[0]=='B'){TechType t;string id;int initial;return ReadScan(word,out t,out id,out initial);}
             if(word[0]=='S')return SharedStoryGoal(word.Substring(1));
             if(word[0]=='E'){
                 PDAEncyclopedia.EntryData data;
@@ -112,7 +117,9 @@ namespace BelowZeroDive
         void Apply(string key){
             applying=true;
             try{
-                if(key[0]=='S'){
+                if(key[0]=='A')ApplyPart(key);
+                else if(key[0]=='F' || key[0]=='B')ApplyScan(key);
+                else if(key[0]=='S'){
                     var manager=Story.StoryGoalManager.main;string goal=key.Substring(1);
                     if(manager && !manager.IsGoalComplete(goal))manager.OnGoalComplete(goal);
                 }
@@ -192,14 +199,16 @@ namespace BelowZeroDive
             if(dirty && Time.realtimeSinceStartup>=nextWrite)Save();
             if(payload==null)payload=Encoding.ASCII.GetBytes(world+"|"+Values());
             string time=host && DayNightCycle.main?DayNightCycle.main.GetDayScalar().ToString("R",culture):".";
-            return time+"~"+stream.Request+"~"+stream.Serve(ack,()=>payload)+"~"+(Time.realtimeSinceStartup<sceneUntil?scene:".");
+            return time+"~"+stream.Request+"~"+stream.Serve(ack,()=>payload)+"~"+(Time.realtimeSinceStartup<sceneUntil?scene:".")+"~"+(host?Weather.Frame():".")+"~"+SleepFrame();
         }
         internal void In(string data){
             Bind(SharedStation.Active.WorldId);
-            var f=data.Split('~');if(world==null || (f.Length!=3 && f.Length!=4))return;
-            if(f.Length==4)ReceiveScene(f[3]);
+            var f=data.Split('~');if(world==null || (f.Length<3 || f.Length>6))return;
+            if(f.Length>=4)ReceiveScene(f[3]);
+            if(f.Length==6)SleepIn(f[5]);
+            if(!host && f.Length>=5)Weather.Receive(f[4],Player.main && (Player.main.transform.position-new Vector3(link.Remote.X,link.Remote.Y,link.Remote.Z)).sqrMagnitude<22500);
             float phase;
-            if(!host && DayNightCycle.main && float.TryParse(f[0],NumberStyles.Float,culture,out phase) &&
+            if(!host && DayNightCycle.main && !DayNightCycle.main.IsInSkipTimeMode() && float.TryParse(f[0],NumberStyles.Float,culture,out phase) &&
                 phase>=0 && phase<=1 && Math.Abs(Mathf.DeltaAngle(DayNightCycle.main.GetDayScalar()*360,phase*360))>8)
                 DayNightCycle.main.SetDayNightTime(phase);
             ack=f[1];stream.Receive(f[2],bytes=>{

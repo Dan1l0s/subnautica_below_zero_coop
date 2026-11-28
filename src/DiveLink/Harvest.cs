@@ -38,9 +38,9 @@ namespace BelowZeroDive
                 foreach(var award in ledger.Recipients)recovery.Enqueue(award);
                 foreach(string line in ledger.Entries) removed.Add(line.Split('|')[0]);
             }
-            OpenRocks(slot);
-            link.Outgoing=()=>Outgoing()+"~"+RockFrame();
-            link.Incoming=data=>{var frames=data.Split('~');Incoming(frames[0]);if(frames.Length==2)ReadRockFrame(frames[1]);};
+            OpenRocks(slot);OpenGarden(slot);
+            link.Outgoing=()=>Outgoing()+"~"+RockFrame()+"~"+GardenFrame();
+            link.Incoming=data=>{var frames=data.Split('~');Incoming(frames[0]);if(frames.Length>=2)ReadRockFrame(frames[1]);if(frames.Length==3)GardenIn(frames[2]);};
         }
         static readonly HashSet<TechType> minerals=new HashSet<TechType>(Array.ConvertAll(HarvestLedger.Minerals,
             name=>(TechType)Enum.Parse(typeof(TechType),name)));
@@ -72,7 +72,7 @@ namespace BelowZeroDive
             }
             if(Time.realtimeSinceStartup<scanAt)return;
             scanAt=Time.realtimeSinceStartup+1.5f;
-            ScanRocks();
+            ScanRocks();ScanGarden();
             nextAnchors.Clear();
             loaded.Clear(); ambiguous.Clear();
             foreach(Pickupable p in UnityEngine.Object.FindObjectsOfType<Pickupable>())

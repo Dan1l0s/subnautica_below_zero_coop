@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using UnityEngine;
 namespace BelowZeroDive
@@ -28,7 +28,7 @@ namespace BelowZeroDive
         }
         public static IEnumerator Restore(GameObject go,string kind){return RestoreDepth(go,kind,0);}
         public static IEnumerator RestoreDepth(GameObject go,string kind,int depth){
-            string[] f=kind.Split('!');if(f.Length==1)yield break;
+            string[] f=kind.Split('!');if(f.Length==1 || (f.Length==2 && f[1]=="Fresh" && ItemData.Fruit(f[0])))yield break;
             if(f.Length==3&&f[1]=="V"){yield return NativeParcel.Restore(go,f[2],depth);yield break;}
             float value=ItemData.Amount(f[f.Length-1]);
             if(ItemData.Ration(f[0])){go.GetComponent<Eatable>().charges=(int)value;yield break;}

@@ -10,10 +10,11 @@ public partial class PairQA {
     readonly bool record=Environment.GetEnvironmentVariable("DIVELINK_QA_RECORD")=="1";
     float nextShot;
     string frameDir;
+    static bool HideRecordedSubtitles(ref bool __result){__result=false;return false;}
     void CaptureDemo(){
         if(!record || !measureFrames || Time.realtimeSinceStartup<nextShot || !Camera.main)return;
         if(frameDir==null){frameDir=Path.Combine(signals,role+"-frames");Directory.CreateDirectory(frameDir);}
-        nextShot=Time.realtimeSinceStartup+.12f;
+        nextShot=Time.realtimeSinceStartup+.08f;
         ScreenCapture.CaptureScreenshot(Path.Combine(frameDir,DateTime.UtcNow.Ticks+".png"));
     }
     readonly bool landing=Environment.GetEnvironmentVariable("DIVELINK_QA_LANDING")=="1";
@@ -119,14 +120,17 @@ public partial class PairQA {
     static void Swim(PlayerMotor __instance,ref Vector3 ___movementInputDirection){
         if(swimming && __instance.GetComponentInParent<Player>()==Player.main)___movementInputDirection=Vector3.forward;
     }
-    IEnumerator Sanctuary(){
-        while(!Has("host-ready") || !Has("guest-ready"))yield return null;
-        var story=Story.StoryGoalManager.main;
+    IEnumerator EquipDiveTank(){
         var tank=CraftData.GetPrefabForTechTypeAsync(TechType.HighCapacityTank,false);yield return tank;
         var tankItem=CraftData.InstantiateFromPrefab(tank.GetResult(),TechType.HighCapacityTank,true).GetComponent<Pickupable>();
         tankItem.Pickup(false);
         if(!Inventory.main.equipment.AddItem("Tank",new InventoryItem(tankItem),true))throw new Exception("Unable to equip dive tank");
         Player.main.oxygenMgr.AddOxygen(Player.main.oxygenMgr.GetOxygenCapacity());
+    }
+    IEnumerator Sanctuary(){
+        while(!Has("host-ready") || !Has("guest-ready"))yield return null;
+        var story=Story.StoryGoalManager.main;
+        yield return EquipDiveTank();
         var chamber=story.locationGoalTracker.goalData.goals.First(g=>g.key=="OnEnterSanctuaryCubeRoom").position;
         Player.main.SetPosition(chamber);
         AccessTools.Method(typeof(Player),"OnPlayerPositionCheat").Invoke(Player.main,null);
@@ -245,13 +249,15 @@ public partial class PairQA {
         var asset=CraftData.GetPrefabForTechTypeAsync(TechType.LimestoneChunk,false);yield return asset;
         var pt=site+Vector3.forward*1.5f;
         var obj=Instantiate(asset.GetResult(),pt,Quaternion.identity);
+        Player.main.SetPosition(pt+Vector3.back*1.2f);MainCameraControl.main.LookAt(pt);
         var ore=obj.GetComponentInChildren<BreakableResource>();
         string key=(string)AccessTools.Method(typeof(Harvest),"RockKey").Invoke(null,new object[]{ore});
         if(key==null)throw new Exception("Missing outcrop: "+CraftData.GetTechType(ore.gameObject)+" chances="+ore.numChances+" default="+ore.defaultPrefabTechType+" table="+string.Join(",",ore.prefabList.Select(r=>r.prefabTechType.ToString()).ToArray()));
         var saved=Inventory.main.container.GetCount(TechType.Titanium)+Inventory.main.container.GetCount(TechType.Copper);
         Signal(role+"-rock-ready");
         while(!Has("host-rock-ready") || !Has("guest-rock-ready"))yield return null;
-        for(int i=0;i<5 && obj.activeInHierarchy;i++){
+        for(int i=0;i<12 && obj.activeInHierarchy;i++){
+            MainCameraControl.main.LookAt(pt);
             ore.OnHandClick(Player.main.GetComponent<GUIHand>());yield return new WaitForSecondsRealtime(.6f);
         }
         var uid=new Guid(CargoStore.Id("outcrop|"+key)).ToString("D");
@@ -285,7 +291,9 @@ public partial class PairQA {
             MainCameraControl.main.LookAt(natural.transform.position);
             yield return new WaitForSecondsRealtime(1);
             for(int i=0;i<9 && natural && natural.gameObject.activeSelf;i++){
-                natural.OnHandClick(Player.main.GetComponent<GUIHand>());yield return new WaitForSecondsRealtime(.6f);
+                MainCameraControl.main.LookAt(natural.transform.position);
+                natural.OnHandClick(Player.main.GetComponent<GUIHand>());yield return new WaitForSecondsRealtime(.65f);
+                if(i==6 && natural && natural.gameObject.activeSelf)natural.HitResource();
             }
         }
         while(!Has("native-rock"))yield return null;

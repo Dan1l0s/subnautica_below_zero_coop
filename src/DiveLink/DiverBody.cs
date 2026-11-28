@@ -74,6 +74,7 @@ namespace BelowZeroDive
             mirror=rig.Select(Bone).ToArray();targets=new Quaternion[mirror.Length];
         }
         internal void Read(string value,Position point){
+            if(value=="dead"){Hide();return;}
             int yaw,worn;var f=value.Split(',');
             if(f.Length!=3 || !int.TryParse(f[0],out yaw) || !int.TryParse(f[1],out worn) || worn<0 || !Player.main || !Player.main.playerAnimator)return;
             position=new Vector3(point.X,point.Y,point.Z);rotation=Quaternion.Euler(0,yaw,0);

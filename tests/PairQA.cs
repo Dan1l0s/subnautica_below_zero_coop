@@ -41,6 +41,7 @@ public partial class PairQA:BaseUnityPlugin
         };
         Directory.CreateDirectory(Path.Combine(root,"saves"));Directory.CreateDirectory(Path.Combine(root,"temp"));
         var h=new Harmony("local.divelink.qa.isolated");
+        if(record)h.Patch(AccessTools.Method(typeof(Subtitles),"IsVisible"),prefix:new HarmonyMethod(typeof(PairQA),"HideRecordedSubtitles"));
         if(landing)WatchLanding(h);
         else h.Patch(AccessTools.Method(typeof(MainGameController),"ShouldPlayIntro"),postfix:new HarmonyMethod(typeof(PairQA),"SkipTestIntro"));
         if(role=="guest" && Environment.GetEnvironmentVariable("DIVELINK_QA_NOISE")=="1"){
@@ -101,7 +102,7 @@ public partial class PairQA:BaseUnityPlugin
             yield return SaveLoadManager.main.LoadSlotsAsync();
             if(SaveLoadManager.main.GetActiveSlotNames().Length!=1)throw new Exception("Expected one saved world");
             AccessTools.Method(typeof(uGUI_MainMenu),"LoadMostRecentSavedGame").Invoke(FindObjectOfType<uGUI_MainMenu>(),null);
-        }else AccessTools.Method(typeof(uGUI_MainMenu),"StartNewGameAsync").Invoke(FindObjectOfType<uGUI_MainMenu>(),new object[]{(landing || Environment.GetEnvironmentVariable("DIVELINK_QA_SANCTUARY")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_PREDATOR")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_EXPEDITION")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_BASE")=="1")?GameModePresetId.Survival:GameModePresetId.Creative,null});
+        }else AccessTools.Method(typeof(uGUI_MainMenu),"StartNewGameAsync").Invoke(FindObjectOfType<uGUI_MainMenu>(),new object[]{(landing || Environment.GetEnvironmentVariable("DIVELINK_QA_FRUIT")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_GROUND")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_BED")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_RESPAWN")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_VEHICLES")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_ARCHITECT")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_RESEARCH")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_SANCTUARY")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_PREDATOR")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_EXPEDITION")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_BASE")=="1")?GameModePresetId.Survival:GameModePresetId.Creative,null});
         while(!Player.main||!LargeWorld.main||LargeWorld.main.streamer==null||SaveLoadManager.main.isLoading||Player.main.GetPDA()==null)yield return null;
         var intro=new Harmony("local.divelink.qa.continue");
         var key=AccessTools.Method(typeof(GameInput),"AnyKeyDown");
@@ -122,6 +123,12 @@ public partial class PairQA:BaseUnityPlugin
         if(Environment.GetEnvironmentVariable("DIVELINK_QA_PREDATOR")=="1"){yield return Predator();yield break;}
         if(Environment.GetEnvironmentVariable("DIVELINK_QA_SANCTUARY")=="1"){yield return Sanctuary();yield break;}
         if(Environment.GetEnvironmentVariable("DIVELINK_QA_OUTCROP")=="1"){yield return OutcropTest();yield break;}
+        if(Environment.GetEnvironmentVariable("DIVELINK_QA_RESEARCH")=="1"){yield return ResearchTrip();yield break;}
+        if(Environment.GetEnvironmentVariable("DIVELINK_QA_ARCHITECT")=="1"){yield return ArchitectTrip();yield break;}
+        if(Environment.GetEnvironmentVariable("DIVELINK_QA_RESPAWN")=="1"){yield return SurvivalRespawn();yield break;}
+        if(Environment.GetEnvironmentVariable("DIVELINK_QA_BED")=="1"){yield return BedTrip();yield break;}
+        if(Environment.GetEnvironmentVariable("DIVELINK_QA_GROUND")=="1"){if(string.IsNullOrEmpty(phase))yield return GroundItems();else yield return GroundRollback(phase);yield break;}
+        if(Environment.GetEnvironmentVariable("DIVELINK_QA_FRUIT")=="1"){yield return FruitTrip();yield break;}
         if(landing){yield return Landing();yield break;}
         if(Environment.GetEnvironmentVariable("DIVELINK_QA_JOURNEY")=="1"){yield return Journey();yield break;}
         if(Environment.GetEnvironmentVariable("DIVELINK_QA_BASE")=="1"){yield return BaseCrash(phase);yield break;}
@@ -145,7 +152,48 @@ public partial class PairQA:BaseUnityPlugin
         var bike=vehicle as Hoverbike;
         if(bike)bike.ExitVehicle();else Player.main.ExitLockedMode(false,true,null);
     }
+    IEnumerator WeldSuit(Component craft){
+        var hull=craft.GetComponent<LiveMixin>();
+        if(!hull)throw new Exception("Exosuit has no hull");
+        if(role=="host"){
+            hull.TakeDamage(50,craft.transform.position,DamageType.Normal,null);
+            if(hull.health>=hull.maxHealth)throw new Exception("Survival damage did not affect suit");
+            File.WriteAllText(Path.Combine(signals,"initial-hull"),hull.health.ToString("R",System.Globalization.CultureInfo.InvariantCulture));
+            while(!Has("guest-welded"))yield return null;
+        }else{
+            while(!Has("initial-hull"))yield return null;
+            float initial=float.Parse(File.ReadAllText(Path.Combine(signals,"initial-hull")),System.Globalization.CultureInfo.InvariantCulture);
+            float end=Time.realtimeSinceStartup+10;
+            while(Math.Abs(hull.health-initial)>.05f && Time.realtimeSinceStartup<end)yield return null;
+            if(Math.Abs(hull.health-initial)>.05f)throw new Exception("Host hull damage did not arrive "+hull.health+" vs "+initial);
+            var toolAsset=CraftData.GetPrefabForTechTypeAsync(TechType.Welder,false);yield return toolAsset;
+            var welder=CraftData.InstantiateFromPrefab(toolAsset.GetResult(),TechType.Welder,true).GetComponent<Welder>();
+            var pickup=welder.GetComponent<Pickupable>();pickup.Pickup(false);
+            var item=Inventory.main.container.AddItem(pickup);
+            Inventory.main.quickSlots.DeselectImmediate();
+            if(Inventory.main.quickSlots.GetSlotBinding(0)!=TechType.Welder)Inventory.main.quickSlots.Bind(0,item);
+            Inventory.main.quickSlots.SelectImmediate(0);
+            var cell=welder.GetComponent<EnergyMixin>();
+            if(cell.IsDepleted())yield return cell.SpawnDefaultAsync(1f,new TaskResult<bool>());
+            Player.main.SetPosition(craft.transform.position+Vector3.right*2);
+            MainCameraControl.main.LookAt(craft.transform.position);
+            yield return new WaitForSecondsRealtime(1);
+            var target=AccessTools.Field(typeof(Welder),"activeWeldTarget");
+            var weld=AccessTools.Method(typeof(Welder),"Weld");
+            for(int i=0;i<2;i++){target.SetValue(welder,hull);weld.Invoke(welder,null);}
+            if(hull.health<=initial)throw new Exception("Welder did not repair damaged Exosuit");
+            File.WriteAllText(Path.Combine(signals,"weld-amount"),hull.health.ToString("R",System.Globalization.CultureInfo.InvariantCulture));
+            Signal("guest-welded");
+        }
+        float expected=float.Parse(File.ReadAllText(Path.Combine(signals,"weld-amount")),System.Globalization.CultureInfo.InvariantCulture);
+        float limit=Time.realtimeSinceStartup+12;
+        while(Math.Abs(hull.health-expected)>.05f && Time.realtimeSinceStartup<limit)yield return null;
+        if(Math.Abs(hull.health-expected)>.05f)throw new Exception("Exosuit repair differs "+role+" "+hull.health+" vs "+expected);
+        Signal(role+"-repaired-hull");
+        while(!Has("guest-repaired-hull")||!Has("host-repaired-hull"))yield return null;
+    }
     IEnumerator OtherVehicles(){
+        yield return EquipDiveTank();
         foreach(var tech in new[]{TechType.Exosuit,TechType.Hoverbike}){
             string tag=tech.ToString();
             Component craft=null;
@@ -164,6 +212,7 @@ public partial class PairQA:BaseUnityPlugin
                 while(!UniqueIdentifier.TryGetIdentifier(mirror,out uid) || !uid)yield return null;
                 craft=tech==TechType.Exosuit?(Component)uid.GetComponentInChildren<Exosuit>():uid.GetComponentInChildren<Hoverbike>();
             }
+            if(tech==TechType.Exosuit)yield return WeldSuit(craft);
             Player.main.ExitCurrentInterior();
             // Empty Snowfoxes rise rapidly underwater. Approach the current seat, as the normal hand interaction requires.
             float approach=Time.realtimeSinceStartup+.75f;
@@ -178,6 +227,14 @@ public partial class PairQA:BaseUnityPlugin
                         " host="+File.ReadAllText(Path.Combine(signals,"park-"+tag))+" pending="+AccessTools.Field(typeof(Fleet),"asked").GetValue(Fleet.Active));
                 }
                 Check(PilotsOther(craft),tag+"-pilot");
+                if(tech==TechType.Exosuit){
+                    var hull=craft.GetComponent<LiveMixin>();float hp=hull.health;
+                    hull.TakeDamage(8,craft.transform.position,DamageType.Collide,null);
+                    float until=Time.realtimeSinceStartup+10;
+                    while(hull.health>=hp && Time.realtimeSinceStartup<until)yield return null;
+                    if(hull.health>=hp)throw new Exception("Remote pilot collision not applied");
+                    File.WriteAllText(Path.Combine(signals,"guest-collision-hp"),hull.health.ToString("R",System.Globalization.CultureInfo.InvariantCulture));
+                }
                 while(!Has("host-"+tag+"-excluded"))yield return null;
                 LeaveOther(craft);yield return new WaitForSecondsRealtime(1);
                 Check(!PilotsOther(craft),tag+"-released");
@@ -186,6 +243,11 @@ public partial class PairQA:BaseUnityPlugin
                 while(!Has("guest-"+tag+"-pilot")){
                     File.WriteAllText(Path.Combine(signals,"park-"+tag),craft.transform.position.ToString("F1"));
                     yield return new WaitForSecondsRealtime(.3f);
+                }
+                if(tech==TechType.Exosuit){
+                    while(!Has("guest-collision-hp"))yield return null;
+                    var hp=float.Parse(File.ReadAllText(Path.Combine(signals,"guest-collision-hp")),System.Globalization.CultureInfo.InvariantCulture);
+                    if(Math.Abs(craft.GetComponent<LiveMixin>().health-hp)>.05f)throw new Exception("Hull disagreement after guest collision");
                 }
                 BoardOther(craft);Check(!PilotsOther(craft),tag+"-excluded");
                 while(!Has("guest-"+tag+"-released"))yield return null;
@@ -213,6 +275,30 @@ public partial class PairQA:BaseUnityPlugin
             ((IDockingBay)bay).EjectDocked();
             while(suit.isDocked)yield return null;
             Signal("guest-dock-released");
+        }
+        if(role=="host"){
+            while(!Has("guest-dock-released"))yield return null;
+            string raw=suit.GetComponentInParent<PrefabIdentifier>().Id;
+            var point=suit.transform.position;
+            var health=suit.GetComponent<LiveMixin>();
+            health.TakeDamage(health.maxHealth*3,point,DamageType.Normal,null);
+            float limit=Time.realtimeSinceStartup+10;
+            while(suit && Time.realtimeSinceStartup<limit)yield return null;
+            if(suit)throw new Exception("Destroyed Prawn survived on the host");
+            while(!Has("guest-wreck-gone"))yield return null;
+            var prefab=CraftData.GetPrefabForTechTypeAsync(TechType.Exosuit,false);yield return prefab;
+            var stale=Instantiate(prefab.GetResult(),point,Quaternion.identity);
+            stale.GetComponent<PrefabIdentifier>().Id=raw;LargeWorldEntity.Register(stale);
+            limit=Time.realtimeSinceStartup+8;
+            while(stale && Time.realtimeSinceStartup<limit)yield return null;
+            if(stale)throw new Exception("Native rollback resurrected destroyed Prawn");
+            Signal("host-wreck-persisted");
+        }else{
+            float limit=Time.realtimeSinceStartup+15;
+            while(suit && Time.realtimeSinceStartup<limit)yield return null;
+            if(suit)throw new Exception("Destroyed Prawn still exists on guest");
+            Signal("guest-wreck-gone");
+            while(!Has("host-wreck-persisted"))yield return null;
         }
         Signal(role+"-pass");
     }

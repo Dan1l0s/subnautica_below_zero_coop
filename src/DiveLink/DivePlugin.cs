@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace BelowZeroDive
 {
-    [BepInPlugin("local.belowzero.divelink", "Dive Link", "0.10.0")]
+    [BepInPlugin("local.belowzero.divelink", "Dive Link", "0.11.0")]
     public sealed class DivePlugin : BaseUnityPlugin
     {
         DiveLink link;
@@ -41,6 +41,7 @@ namespace BelowZeroDive
             if (!inWorld || link == null || Time.realtimeSinceStartup < nextTick) return;
             nextTick = Time.realtimeSinceStartup + 0.1f;
             Vector3 v = Player.main.transform.position;
+            link.LocalAlive=Player.main.IsAlive();
             try { link.Tick(new Position(v.x, v.y, v.z)); }
             catch (SocketException e) { error = e.Message; menu = true; }
         }
@@ -50,7 +51,7 @@ namespace BelowZeroDive
         void OnGUI()
         {
             if (Player.main == null || Player.main.cinematicModeActive || (uGUI.main && uGUI.main.intro && uGUI.main.intro.showing)) return;
-            if (link != null && link.Visible && Camera.main != null)
+            if (link != null && link.Visible && link.RemoteAlive && Camera.main != null)
             {
                 Position r = link.Remote;
                 Vector3 v = new Vector3(r.X, r.Y, r.Z);
@@ -63,7 +64,7 @@ namespace BelowZeroDive
             bool paused=IngameMenu.main!=null && IngameMenu.main.selected;
             if(!menu && !paused)return;
             GUILayout.BeginArea(new Rect(15, 60, 380, 295), GUI.skin.box);
-            GUILayout.Label("Dive Link 0.10");
+            GUILayout.Label("Dive Link 0.11");
             if (link == null)
             {
                 if (GUILayout.Button("Создать сессию")) StartLink(true);
@@ -130,11 +131,11 @@ namespace BelowZeroDive
                     string pose=body.Pose(link.Remote);
                     return state.Length+pose.Length+1<=DiveLink.MaxPayload?state+"#"+pose:state;
                 };
-                link.Incoming=data=>{var f=data.Split('#');if(f.Length>=5 && f.Length<=8){harvestIn(f[0]);station.Incoming(f[1]);station.FriendIn(f[2]);fleet.In(f[3]);builds.In(f[4]);if(f.Length>=6)expedition.In(f[5]);if(f.Length>=7)wildlife.Receive(f[6]);if(f.Length==8)body.Read(f[7],link.Remote);}};
+                link.Incoming=data=>{var f=data.Split('#');if(f.Length>=5 && f.Length<=8){harvestIn(f[0]);station.Incoming(f[1]);station.FriendIn(f[2]);fleet.In(f[3]);builds.In(f[4]);if(f.Length>=6)expedition.In(f[5]);if(f.Length>=7)wildlife.Receive(f[6]);if(f.Length==8)body.Read(link.RemoteAlive?f[7]:"dead",link.Remote);}};
                 hosting = host;
                 error = "";
             }
-            catch (Exception e) { StopLink(); error = e.Message; }
+            catch (Exception e) { Logger.LogError(e); StopLink(); error = e.Message; }
         }
     }
 }
