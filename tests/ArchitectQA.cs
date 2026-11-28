@@ -79,7 +79,7 @@ public partial class PairQA {
             Signal(role+"-fabricated-"+i);
             while(!Has("host-fabricated-"+i)||!Has("guest-fabricated-"+i))yield return null;
         }
-        if(Environment.GetEnvironmentVariable("DIVELINK_QA_TRANSFER")=="1"){
+        if(soak || Environment.GetEnvironmentVariable("DIVELINK_QA_TRANSFER")=="1"){
             var terminal=Resources.FindObjectsOfTypeAll<CinematicModeTriggerBase>().First(v=>v.gameObject.scene.IsValid() && v.storyGoal=="BeginPrecursorNPCTransfer" && (v.transform.position-chamber).sqrMagnitude<16000);
             var printer=Resources.FindObjectsOfTypeAll<StoryHandTarget>().First(v=>v.gameObject.scene.IsValid() && v.goal!=null && v.goal.key=="OnFabricatePrecursorNPC" && (v.transform.position-chamber).sqrMagnitude<16000);
             Player.main.SetPosition(printer.transform.position+printer.transform.forward*1.2f);

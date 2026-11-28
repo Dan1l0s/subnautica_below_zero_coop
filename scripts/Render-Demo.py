@@ -25,12 +25,16 @@ def nearest(stream, tick):
     return paths[best]
 
 
-def encode(folder, clips, output):
+def encode(folder, clips, output, bitrate=None):
     rate = 12
     command = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
                "-s", "1600x450", "-r", str(rate), "-i", "pipe:0", "-an", "-c:v",
                "libx264", "-threads", "3", "-preset", "veryfast", "-crf", "19",
                "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(output)]
+    if bitrate:
+        strategy = command.index("-crf")
+        command[strategy:strategy+2] = ["-b:v", bitrate, "-maxrate", bitrate, "-bufsize", "2M"]
+        command[command.index("veryfast")] = "medium"
     streams = [frames(folder / (role + "-frames")) for role in ("host", "guest")]
     with subprocess.Popen(command, stdin=subprocess.PIPE) as proc:
         try:
@@ -58,5 +62,6 @@ if __name__ == "__main__":
     parser.add_argument("folder", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("clips", nargs="+", help="signal,offset_seconds,duration_seconds")
+    parser.add_argument("--bitrate", help="Optional video bitrate, e.g. 1100k for a long upload")
     args = parser.parse_args()
-    encode(args.folder, args.clips, args.output)
+    encode(args.folder, args.clips, args.output, args.bitrate)

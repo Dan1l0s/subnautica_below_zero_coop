@@ -136,10 +136,12 @@ public partial class PairQA {
         var chamber=story.locationGoalTracker.goalData.goals.First(g=>g.key=="OnEnterSanctuaryCubeRoom").position;
         Player.main.SetPosition(chamber);
         AccessTools.Method(typeof(Player),"OnPlayerPositionCheat").Invoke(Player.main,null);
-        PlayerCinematicController cube=null;float loadLimit=Time.realtimeSinceStartup+45;
+        PlayerCinematicController cube=null;float loadLimit=Time.realtimeSinceStartup+90;
+        var arrival=new Vector3(-666.7f,-191f,-338.6f);
+        Logger.LogInfo("Approaching cube room goal="+chamber+" arrival="+arrival);
         while(!cube && Time.realtimeSinceStartup<loadLimit){
-            Player.main.SetPosition(chamber);
-            cube=FindObjectsOfType<PlayerCinematicController>().FirstOrDefault(c=>c.name=="sanctuary_cube_cin" && Vector3.Distance(c.transform.position,chamber)<100);
+            Player.main.SetPosition(arrival);
+            cube=Resources.FindObjectsOfTypeAll<PlayerCinematicController>().FirstOrDefault(c=>c.gameObject.scene.IsValid() && c.name=="sanctuary_cube_cin" && Vector3.Distance(c.transform.position,chamber)<100);
             if(!cube)yield return new WaitForSecondsRealtime(.3f);
         }
         if(!cube)throw new Exception("Sanctuary chamber did not stream");

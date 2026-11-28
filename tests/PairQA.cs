@@ -121,6 +121,7 @@ public partial class PairQA:BaseUnityPlugin
         Signal(role+"-ready");
         if(Environment.GetEnvironmentVariable("DIVELINK_QA_BAY")=="1"){yield return BayAudit();yield break;}
         if(Environment.GetEnvironmentVariable("DIVELINK_QA_FURNITURE")=="1"){yield return FurnitureAudit();yield break;}
+        if(Environment.GetEnvironmentVariable("DIVELINK_QA_FLEET_BUILDS")=="1"){yield return GuestFleetBuilds();yield break;}
         if(soak){yield return Soak();yield break;}
         if(Environment.GetEnvironmentVariable("DIVELINK_QA_TRAIL")=="1"){yield return Trail();yield break;}
         if(Environment.GetEnvironmentVariable("DIVELINK_QA_TRAVERSE")=="1"){yield return Traverse();yield break;}
@@ -459,9 +460,12 @@ public partial class PairQA:BaseUnityPlugin
             Check(Quartz()==before+1,"took-module-quartz");
         }
     }
+    SeaTruckMotor commissionedCab;
     IEnumerator CreateTrain(Action<SeaTruckMotor> done){
         var req=CraftData.GetPrefabForTechTypeAsync(TechType.SeaTruck,false);yield return req;
-        var truck=Instantiate(req.GetResult(),site+Vector3.back*12,Quaternion.identity).GetComponentInChildren<SeaTruckMotor>();
+        var truck=commissionedCab;
+        if(truck)truck.transform.SetPositionAndRotation(site+Vector3.back*12,Quaternion.identity);
+        else truck=Instantiate(req.GetResult(),site+Vector3.back*12,Quaternion.identity).GetComponentInChildren<SeaTruckMotor>();
         if(!truck)throw new Exception("missing motor");LargeWorldEntity.Register(truck.gameObject);
         foreach(var socket in truck.GetComponentsInChildren<EnergyMixin>(true)){
             if(!socket.GetBatteryGameObject())yield return socket.SetBatteryAsync(TechType.PowerCell,1,new TaskResult<InventoryItem>());

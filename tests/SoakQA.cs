@@ -27,7 +27,10 @@ public partial class PairQA {
     IEnumerator FurnitureAudit(){
         while(!Has("host-ready") || !Has("guest-ready"))yield return null;
         Base habitat=null;
-        if(role=="host")yield return CreateHabitat(b=>habitat=b);
+        if(role=="guest"){
+            yield return CreateHabitat(b=>habitat=b);
+            Construction.Active.Finished(habitat);
+        }
         while(!habitat){
             habitat=FindObjectsOfType<Base>().FirstOrDefault(b=>!b.isGhost && b.isPlaced && (b.transform.position-site).sqrMagnitude<400);
             yield return null;
@@ -55,7 +58,7 @@ public partial class PairQA {
             var delta=names.Select((n,i)=>objects.Count(c=>c.techType.ToString()==n)-before[i]).ToArray();
             var counts=names.Select((n,i)=>n+"="+delta[i]).ToArray();
             File.WriteAllLines(Path.Combine(signals,role+"-built-by-"+builder+".txt"),counts);
-            if(delta[0]!=1)throw new Exception("Control locker missing");
+            if(delta.Any(count=>count!=1))throw new Exception("Furniture replication mismatch "+string.Join(",",counts));
             Signal(role+"-layout-after-"+builder);
             while(!Has("host-layout-after-"+builder)||!Has("guest-layout-after-"+builder))yield return null;
         }
@@ -64,7 +67,7 @@ public partial class PairQA {
     IEnumerator BayAudit(){
         while(!Has("host-ready") || !Has("guest-ready"))yield return null;
         yield return EquipDiveTank();
-        foreach(string builder in new[]{"host","guest"}){
+        foreach(string builder in soak?new[]{"guest"}:new[]{"host","guest"}){
             var pos=new Vector3(builder=="host"?45:95,0,-75);
             Player.main.SetPosition(pos+Vector3.left*5);
             if(role==builder){
@@ -93,6 +96,7 @@ public partial class PairQA {
                 var costs=TechData.GetIngredients(TechType.SeaTruck);
                 var before=costs.Select(c=>Inventory.main.container.GetCount(c.techType)).ToArray();
                 Logger.LogInfo("Bay spawn "+spawn.position+" materials "+string.Join(",",costs.Select((c,i)=>c.techType+"="+before[i]+"/"+c.amount).ToArray()));
+                MainCameraControl.main.LookAt(spawn.position);
                 AccessTools.Method(typeof(ConstructorInput),"Craft").Invoke(controls,new object[]{TechType.SeaTruck,10f});
                 yield return new WaitForSecondsRealtime(28);
                 if(costs.Where((c,i)=>Inventory.main.container.GetCount(c.techType)!=before[i]-c.amount).Any())
@@ -107,8 +111,38 @@ public partial class PairQA {
             var produced=JsonUtility.FromJson<Vector3>(File.ReadAllText(Path.Combine(signals,builder+"-cabin-site")));
             int seen=FindObjectsOfType<SeaTruckMotor>().Count(c=>Vector3.Distance(c.transform.position,produced)<15);
             File.WriteAllText(Path.Combine(signals,role+"-observed-"+builder+"-cabins"),seen.ToString());
+            if(seen!=1)throw new Exception(role+" saw "+seen+" cabins built by "+builder);
+            if(soak)commissionedCab=FindObjectsOfType<SeaTruckMotor>().Single(c=>Vector3.Distance(c.transform.position,produced)<15);
             Signal(role+"-audited-"+builder);
             while(!Has("host-audited-"+builder)||!Has("guest-audited-"+builder))yield return null;
+        }
+        Signal(role+"-pass");
+    }
+    IEnumerator GuestFleetBuilds(){
+        while(!Has("host-ready") || !Has("guest-ready"))yield return null;
+        int index=0;
+        foreach(var tech in new[]{TechType.Exosuit,TechType.Hoverbike,TechType.SeaTruckStorageModule,
+            TechType.SeaTruckSleeperModule,TechType.SeaTruckFabricatorModule,TechType.SeaTruckAquariumModule,
+            TechType.SeaTruckDockingModule,TechType.SeaTruckTeleportationModule}){
+            var pos=site+Vector3.right*(12*++index);Player.main.SetPosition(pos+Vector3.up*4);
+            var marker="build-"+tech;
+            if(role=="guest"){
+                var task=CraftData.GetPrefabForTechTypeAsync(tech,false);yield return task;
+                var go=Instantiate(task.GetResult(),pos,Quaternion.identity);
+                CrafterLogic.NotifyCraftEnd(go,tech);
+                LargeWorldEntity.Register(go);
+                File.WriteAllText(Path.Combine(signals,marker),go.GetComponent<PrefabIdentifier>().Id);
+            }
+            while(!Has(marker))yield return null;
+            var raw=File.ReadAllText(Path.Combine(signals,marker));
+            var fleet=(IDictionary)AccessTools.Field(typeof(Fleet),"list").GetValue(Fleet.Active);
+            float end=Time.realtimeSinceStartup+36;
+            while(!fleet.Contains(CargoStore.Id(raw)) && Time.realtimeSinceStartup<end)yield return null;
+            UniqueIdentifier found;
+            if(!fleet.Contains(CargoStore.Id(raw)) || !UniqueIdentifier.TryGetIdentifier(raw,out found) ||
+                !found || CraftData.GetTechType(found.gameObject)!=tech)throw new Exception(role+" missing guest-built "+tech);
+            Signal(role+"-verified-"+tech);
+            while(!Has("guest-verified-"+tech)||!Has("host-verified-"+tech))yield return null;
         }
         Signal(role+"-pass");
     }
@@ -175,18 +209,20 @@ public partial class PairQA {
     IEnumerator Soak(){
         while(!Has("host-ready") || !Has("guest-ready"))yield return null;
         var start=Time.realtimeSinceStartup;
-        yield return Stage("scene",Sanctuary());
         ReturnToWater(site);yield return Stage("field",Journey());
         ReturnToWater(site);yield return Stage("solo",SoloStory());
+        ReturnToWater(site);yield return Stage("bay",BayAudit());
         ReturnToWater(site);yield return Stage("minerals",SharedHarvest());
         yield return Stage("construction",role=="host"?Host():Guest());
         site+=Vector3.right*54;
         ReturnToWater(site);yield return Stage("death",SurvivalRespawn());
+        yield return Stage("scene",Sanctuary());
+        yield return Stage("architect",ArchitectTrip());
         ReturnToWater(new Vector3(45,-1,-75));yield return Stage("patrol",Survey(start+665));
         var shot=new Texture2D(2,2);
         yield return SaveLoadManager.main.SaveToTemporaryStorageAsync(shot);Destroy(shot);
         yield return SaveLoadManager.main.SaveToDeepStorageAsync();
-        if(!Player.main.IsAlive()||!Story.StoryGoalManager.main.IsAlanOnboard())throw new Exception("Final player or story state lost");
+        if(!Player.main.IsAlive()||!Story.StoryGoalManager.main.IsGoalComplete(Story.StoryGoalManager.main.alanTransferedGoal))throw new Exception("Final player or story state lost");
         soakStage=null;Signal(role+"-pass");
     }
 }
