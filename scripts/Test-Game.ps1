@@ -1,5 +1,6 @@
-﻿param([Parameter(Mandatory)][string]$GameDirectory,[switch]$Pair,[switch]$OtherVehicles,[switch]$Recovery,[switch]$Expedition,[switch]$Catalog,[switch]$ExistingBuild,[switch]$LinkNoise,[switch]$Visible,[int]$TimeoutSeconds=150)
+﻿param([Parameter(Mandatory)][string]$GameDirectory,[switch]$Pair,[switch]$OtherVehicles,[switch]$Recovery,[switch]$BaseRecovery,[switch]$Expedition,[switch]$Catalog,[switch]$ExistingBuild,[switch]$LinkNoise,[switch]$Visible,[int]$TimeoutSeconds=150)
 $ErrorActionPreference='Stop'
+if($BaseRecovery){$Recovery=$true}
 if($OtherVehicles -or $Recovery -or $Expedition -or $LinkNoise){$Pair=$true}
 $repo=Split-Path $PSScriptRoot -Parent
 if(!$ExistingBuild){& "$repo/build.ps1" -GameDirectory $GameDirectory -CompileTests}
@@ -46,6 +47,7 @@ function Set-TestWindow($job){
     }
 }
 try{
+    if($BaseRecovery){$env:DIVELINK_QA_BASE="1"}
     if($Recovery){$env:DIVELINK_QA_RECOVERY="new"}
     if($LinkNoise){$env:DIVELINK_QA_NOISE="1"}
     if($Catalog){$env:DIVELINK_QA_CATALOG="1"}
@@ -111,5 +113,5 @@ try{
     foreach($p in Get-CimInstance Win32_Process -Filter "Name='SubnauticaZero.exe'"){
         if($p.ExecutablePath -in $expected -and $p.CommandLine.Contains($tag)){Stop-Process -Id $p.ProcessId -Force}
     }
-    Remove-Item Env:DIVELINK_QA_ROLE,Env:DIVELINK_QA_SIGNALS,Env:DIVELINK_QA_WIDTH,Env:DIVELINK_QA_HEIGHT,Env:DIVELINK_QA_VEHICLES,Env:DIVELINK_QA_RECOVERY,Env:DIVELINK_QA_EXPEDITION,Env:DIVELINK_QA_CATALOG,Env:DIVELINK_QA_NOISE -ErrorAction SilentlyContinue
+    Remove-Item Env:DIVELINK_QA_ROLE,Env:DIVELINK_QA_SIGNALS,Env:DIVELINK_QA_WIDTH,Env:DIVELINK_QA_HEIGHT,Env:DIVELINK_QA_VEHICLES,Env:DIVELINK_QA_RECOVERY,Env:DIVELINK_QA_BASE,Env:DIVELINK_QA_EXPEDITION,Env:DIVELINK_QA_CATALOG,Env:DIVELINK_QA_NOISE -ErrorAction SilentlyContinue
 }

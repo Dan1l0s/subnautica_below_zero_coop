@@ -95,7 +95,7 @@ public partial class PairQA:BaseUnityPlugin
             yield return SaveLoadManager.main.LoadSlotsAsync();
             if(SaveLoadManager.main.GetActiveSlotNames().Length!=1)throw new Exception("Expected one saved world");
             AccessTools.Method(typeof(uGUI_MainMenu),"LoadMostRecentSavedGame").Invoke(FindObjectOfType<uGUI_MainMenu>(),null);
-        }else AccessTools.Method(typeof(uGUI_MainMenu),"StartNewGameAsync").Invoke(FindObjectOfType<uGUI_MainMenu>(),new object[]{Environment.GetEnvironmentVariable("DIVELINK_QA_EXPEDITION")=="1"?GameModePresetId.Survival:GameModePresetId.Creative,null});
+        }else AccessTools.Method(typeof(uGUI_MainMenu),"StartNewGameAsync").Invoke(FindObjectOfType<uGUI_MainMenu>(),new object[]{(Environment.GetEnvironmentVariable("DIVELINK_QA_EXPEDITION")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_BASE")=="1")?GameModePresetId.Survival:GameModePresetId.Creative,null});
         while(!Player.main||!LargeWorld.main||LargeWorld.main.streamer==null||SaveLoadManager.main.isLoading||Player.main.GetPDA()==null)yield return null;
         var intro=new Harmony("local.divelink.qa.continue");
         var key=AccessTools.Method(typeof(GameInput),"AnyKeyDown");
@@ -111,6 +111,7 @@ public partial class PairQA:BaseUnityPlugin
         Signal(role+"-world");
         while(Fleet.Active==null||Construction.Active==null||Construction.Active.World==null)yield return null;
         Signal(role+"-ready");
+        if(Environment.GetEnvironmentVariable("DIVELINK_QA_BASE")=="1"){yield return BaseCrash(phase);yield break;}
         if(!string.IsNullOrEmpty(phase)){yield return Recovery(phase);yield break;}
         if(Environment.GetEnvironmentVariable("DIVELINK_QA_VEHICLES")=="1"){
             yield return OtherVehicles();yield break;
@@ -326,14 +327,17 @@ public partial class PairQA:BaseUnityPlugin
         }
         done(truck);
     }
-    IEnumerator Host(){
+    IEnumerator CreateHabitat(Action<Base> created){
         yield return Base.InitializeAsync();yield return BaseGhost.InitializeAsync();
         var go=Instantiate(BaseGhost.GetBasePrefab(),site+Vector3.right*4,Quaternion.identity);
         Base b=go.GetComponent<Base>();b.SetSize(new Int3(3,3,3));var cell=new Int3(1,1,1);
         b.SetCorridor(cell,Base.NorthMask|Base.SouthMask,false);
         b.SetFaceType(new Base.Face(cell,Base.Direction.North),Base.FaceType.Hatch);
         b.isPlaced=true;AccessTools.Method(typeof(Base),"StorePreviousFaces").Invoke(b,null);b.RebuildGeometry();
-        LargeWorldEntity.Register(go);
+        LargeWorldEntity.Register(go);created(b);
+    }
+    IEnumerator Host(){
+        Base b=null;yield return CreateHabitat(v=>b=v);
         SeaTruckMotor truck=null;yield return CreateTrain(t=>truck=t);
         Signal("host-built");
         while(!Has("guest-locker")||!FindObjectsOfType<Constructable>().Any(c=>c.techType==TechType.SmallLocker&&c.constructed&&c.GetComponentInParent<Base>()==b))yield return null;

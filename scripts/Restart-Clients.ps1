@@ -28,6 +28,21 @@ try{
     Start-Client guest reload
     Wait-Signal host-crash-now
     $running.host.Kill();$running.host.WaitForExit();$running.Remove('host')
+    if($env:DIVELINK_QA_BASE -eq '1'){
+        $running.guest.Kill();$running.guest.WaitForExit();$running.Remove('guest')
+        Start-Client host crash
+        Wait-Signal host-crash-locker
+        Start-Client guest crash
+        Wait-Signal host-recovery-pass
+        Wait-Signal guest-recovery-pass
+        foreach($p in $running.Values){$p.Kill();$p.WaitForExit()}
+        $running.Clear()
+        Start-Client host after-removal
+        Wait-Signal host-removal-persisted
+        Start-Client guest after-removal
+        Wait-Signal guest-removal-persisted
+        return
+    }
     Wait-Signal guest-survived-host-crash
     Start-Client host crash
     Wait-Signal host-recovery-pass

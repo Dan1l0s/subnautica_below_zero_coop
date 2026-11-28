@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
@@ -115,6 +115,11 @@ namespace BelowZeroDive
                 string id=locker?Identity(c):(s.storageRoot==null?null:Identity(s.storageRoot));
                 if(id==null)continue;
                 var box=new BoxView{id=id,pos=anchor.position,rot=anchor.rotation,tech=locker?(int)c.techType:0,capacity=Math.Max(1,s.width*s.height)};
+                if(locker){
+                    var parent=c.GetComponentInParent<Base>();
+                    if(parent){box.raw=c.GetComponent<UniqueIdentifier>().Id;box.parent=Identity(parent);}
+                    if(Construction.Active!=null && Construction.Active.IsRemoved(id))continue;
+                }
                 nearby[id]=box;local[id]=s;bool enabled=true;
                 if(!savedBoxes.ContainsKey(id)){
                     var descriptor=new StationView{world=store.World,boxes=new[]{box},items=new ItemView[0],bases=new FloorPlan[0]};
@@ -126,14 +131,14 @@ namespace BelowZeroDive
             var recovery=savedBoxes.Values.Where(b=>!nearby.ContainsKey(b.id)&&Count(Box(b.id))>0).ToArray();
             foreach(var b in recovery){nearby[b.id]=b;shared.Add(b);}
             mirrors.Update(new StationView{boxes=recovery,bases=new FloorPlan[0]});
-            var plans=new List<FloorPlan>();
+            var plans=new List<FloorPlan>();var utilities=new List<HabitatState>();
             foreach(Base b in UnityEngine.Object.FindObjectsOfType<Base>()){
                 if(b.isGhost||!b.isPlaced)continue;
                 string id=Identity(b);if(id==null)continue;
 
-                var p=FloorPlan.Read(b,id);if(p!=null)plans.Add(p);
+                var p=FloorPlan.Read(b,id);if(p!=null){plans.Add(p);utilities.Add(HabitatState.Read(id,b));}
             }
-            view=new StationView{world=store.World,boxes=shared.OrderBy(b=>b.id).ToArray(),bases=plans.OrderBy(b=>b.id).ToArray(),
+            view=new StationView{world=store.World,utilities=utilities.ToArray(),removed=Construction.Active==null?null:Construction.Active.RemovedIds(),boxes=shared.OrderBy(b=>b.id).ToArray(),bases=plans.OrderBy(b=>b.id).ToArray(),
                 items=store.Items.OrderBy(i=>i.Id).Select(i=>new ItemView{id=i.Id,kind=i.Kind,version=i.Version,owner=i.Owner}).ToArray()};
             packed=view.Pack();
         }
@@ -174,6 +179,13 @@ namespace BelowZeroDive
             if(FriendCommand(diver,f,v))return;
             BoxView box;
             if(!nearby.TryGetValue(f[2],out box)||!store.Shared(box.id)||(pos-BoxPosition(box)).sqrMagnitude>25)return;
+            if(Construction.Active!=null && Construction.Active.IsRemoved(box.id))return;
+            if(f[5]=="dismantle"){
+                StorageContainer bin;
+                if(local.TryGetValue(box.id,out bin) && bin && Count(Box(box.id))==0 && Construction.Active!=null &&
+                    Construction.Active.Dismantle(bin.GetComponentInParent<Constructable>(),diver)){response=f[0]+",ok";scanAt=0;}
+                return;
+            }
             CargoItem i=store.Find(f[3]);
             if(f[5].StartsWith("offer:",StringComparison.Ordinal)){
                 string kind=f[5].Substring(6);
@@ -200,8 +212,21 @@ namespace BelowZeroDive
             else{Process(player,req,Player.main.transform.position);status=response.EndsWith(",ok")?"Перенос записан.":"Шкаф недоступен.";}
         }
         public bool PreventRemoval(Constructable c){
-            if(store==null||!IsLocker(c))return false;
+            if(!IsLocker(c))return false;
+            if(store==null)return view!=null && view.items.Any(item=>item.owner==Box(Identity(c)));
             string id=Identity(c);return id!=null&&store.Shared(id)&&(fault||Count(Box(id))>0);
+        }
+        internal void Salvage(string raw,string recipient,string[] materials){
+            for(int i=0;i<materials.Length;i++){
+                string id=CargoStore.Id("salvage|"+raw+"|"+i);
+                if(store.Find(id)==null && !store.Move(id,materials[i],"-","N"+recipient,0))throw new IOException("Не удалось записать возврат материала");
+            }
+            scanAt=0;
+        }
+        internal bool AskDismantle(Constructable c){
+            string id=Identity(c);if(fault || view==null || !view.boxes.Any(b=>b.id==id))return true;
+            if(command=="." && !PreventRemoval(c))Request(id,id,0,"dismantle");
+            return true;
         }
         public void Dispose(){if(delivering!=null)driver.StopCoroutine(delivering);Close();if(input!=null)UnityEngine.Object.Destroy(input.gameObject);if(mirrors!=null)mirrors.Dispose();if(store!=null)store.Dispose();}
     }

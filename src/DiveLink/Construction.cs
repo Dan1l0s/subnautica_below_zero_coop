@@ -8,7 +8,7 @@ using HarmonyLib;
 namespace BelowZeroDive
 {
     // The host owns its native habitat. A guest edits the last received revision.
-    public sealed class Construction : IDisposable
+    public sealed partial class Construction : IDisposable
     {
         public static Construction Active;
         readonly bool host;readonly MonoBehaviour runner;readonly DiveLink link;readonly string folder;
@@ -52,12 +52,12 @@ namespace BelowZeroDive
                 Base b;
                 if(habitats.TryGetValue(p.id,out b)&&b){b.transform.SetPositionAndRotation(p.pos,p.rot);ApplyGrid(b,p);}
                 else yield return NativeBase(p,new Guid(CargoStore.Id(World+"habitat"+p.id)).ToString("D"),created=>habitats[p.id]=created);
-                revisions[p.id]=stamp;
+                revisions[p.id]=stamp;ApplyUtilities();
             }finally{loading.Remove(p.id);}
         }
         StationView latest;
         public void ReceivePlans(StationView view){
-            if(host||closed)return;World=view.world;latest=view;
+            if(host||closed)return;World=view.world;latest=view;ApplyUtilities();
             foreach(var p in view.bases){
                 string stamp=Stamp(World,p),old;
                 if(revisions.TryGetValue(p.id,out old)&&old==stamp && habitats.ContainsKey(p.id)&&habitats[p.id])continue;
@@ -81,15 +81,19 @@ namespace BelowZeroDive
             habitats[key]=b;revisions[key]=Stamp(World,p);
         }
         public void Locker(Constructable c){
-            if(host||Applying||World==null||!c.constructed||(c.techType!=TechType.Locker&&c.techType!=TechType.SmallLocker))return;
+            if(Applying||World==null||!c.constructed||(c.techType!=TechType.Locker&&c.techType!=TechType.SmallLocker))return;
             var parent=c.GetComponentInParent<Base>();if(!parent)return;
             var box=new BoxView{id=Key(c),pos=c.transform.position,rot=c.transform.rotation,tech=(int)c.techType,capacity=64};
-            Queue(Raw(c),BaseKey(parent),new StationView{world=World,bases=new FloorPlan[0],boxes=new[]{box},items=new ItemView[0]});
+            var state=new StationView{world=World,bases=new FloorPlan[0],boxes=new[]{box},items=new ItemView[0]};
+            if(host){Fleet.ReplaceRecord(LockerPath(box.id),Raw(parent)+"|"+Raw(c)+"|"+Convert.ToBase64String(state.Pack()));return;}
+            Queue(Raw(c),BaseKey(parent),state);
         }
         public void Tick(string world){
             if(world==null||closed)return;World=world;
-            if(host||currentFile!=null||Time.realtimeSinceStartup<next)return;
+            if(host){RecoverLockers();return;}
+            if(currentFile!=null||Time.realtimeSinceStartup<next)return;
             next=Time.realtimeSinceStartup+1;
+            MirrorLockers();
             string dir=Path.Combine(folder,world,"out");if(!Directory.Exists(dir))return;
             currentFile=Directory.GetFiles(dir,"*.edit").OrderBy(x=>x).FirstOrDefault();
             if(currentFile!=null)sending=System.Text.Encoding.ASCII.GetBytes(File.ReadAllText(currentFile));
@@ -124,16 +128,13 @@ namespace BelowZeroDive
                 }else if(state.boxes.Length==1&&state.bases.Length==0){
                     var box=state.boxes[0];if(box.tech!=(int)TechType.SmallLocker&&box.tech!=(int)TechType.Locker)yield break;
                     if(CargoStore.Id(f[0])!=box.id)yield break;
-                    UniqueIdentifier old;
-                    if(UniqueIdentifier.TryGetIdentifier(f[0],out old)&&old){ok=old.GetComponent<Constructable>()!=null;yield break;}
                     var b=Find(f[1]);if(!b)yield break;
-                    var task=CraftData.GetPrefabForTechTypeAsync((TechType)box.tech,false);yield return task;
-                    if(closed||!b||!task.GetResult())yield break;
-                    var sub=b.GetComponent<SubRoot>();if(!sub||!sub.modulesRoot)yield break;
-                    var go=UnityEngine.Object.Instantiate(task.GetResult(),sub.modulesRoot,false);
-                    go.transform.SetPositionAndRotation(box.pos,box.rot);
-                    go.GetComponent<UniqueIdentifier>().Id=f[0];var c=go.GetComponent<Constructable>();
-                    c.constructedAmount=1;c.SetIsInside(true);c.SetState(true,true);ok=true;
+                    string path=LockerPath(box.id);
+                    if(File.Exists(path) && IsRemoved(box.id))yield break;
+                    yield return PlaceLocker(f[0],b,box,created=>{
+                        Fleet.ReplaceRecord(path,Raw(b)+"|"+f[0]+"|"+f[2]);
+                        ok=true;
+                    });
                 }
             }finally{busy=false;result=token+(ok?",ok":",conflict");}
         }
