@@ -16,6 +16,7 @@ namespace BelowZeroDive
         readonly bool host;
         readonly DiveLink link;
         readonly string slot;
+        readonly HashSet<string> storyFlags=new HashSet<string>(StringComparer.Ordinal);
         readonly SortedSet<string> discoveries=new SortedSet<string>(StringComparer.Ordinal);
         SnapshotStream stream=new SnapshotStream();
         string ack=",0", world, record;
@@ -31,6 +32,7 @@ namespace BelowZeroDive
             if(world==id)return;
             world=null;discoveries.Clear();payload=null;ack=",0";stream=new SnapshotStream();
             if(!CargoStore.Identifier(id) || Story.StoryGoalManager.main==null)return;
+            IndexStoryFlags(Story.StoryGoalManager.main);
             record=Path.Combine(BepInEx.Paths.ConfigPath,"DiveLink",slot,"expedition",id,host?"host.tech":"guest.tech");
             if(File.Exists(record))foreach(string n in Decode(File.ReadAllText(record)))discoveries.Add(n);
             if(host){
@@ -47,9 +49,23 @@ namespace BelowZeroDive
             world=id;
         }
         static readonly System.Reflection.FieldInfo alanName=AccessTools.Field(typeof(Story.StoryGoalManager),"alanNameGoal");
+        void AddFlags(Story.StoryGoal[] goals){
+            if(goals==null)return;
+            foreach(var g in goals){
+                if(g==null || g.goalType!=Story.GoalType.Story || string.IsNullOrEmpty(g.key) || g.key.Length>150 ||
+                    g.key.Any(c=>c<32||c>126||c==','||c=='|'||c=='#'||c=='~'))continue;
+                storyFlags.Add(g.key);
+            }
+        }
+        void IndexStoryFlags(Story.StoryGoalManager m){
+            storyFlags.Clear();
+            if(m.locationGoalTracker && m.locationGoalTracker.goalData)AddFlags(m.locationGoalTracker.goalData.goals);
+            if(m.biomeGoalTracker && m.biomeGoalTracker.goalData)AddFlags(m.biomeGoalTracker.goalData.goals);
+            if(m.itemGoalTracker && m.itemGoalTracker.goalData)AddFlags(m.itemGoalTracker.goalData.goals);
+        }
         internal static bool SharedStoryGoal(string goal){
             var manager=Story.StoryGoalManager.main;
-            return manager && !string.IsNullOrEmpty(goal) && (goal==manager.alanDownloadedGoal ||
+            return manager && !string.IsNullOrEmpty(goal) && (Active!=null && Active.storyFlags.Contains(goal) || goal==manager.alanDownloadedGoal ||
                 goal==manager.alanTransferedGoal || goal==(string)alanName.GetValue(manager));
         }
         static bool Valid(string word){

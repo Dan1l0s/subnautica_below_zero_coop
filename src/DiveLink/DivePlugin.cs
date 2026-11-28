@@ -43,7 +43,7 @@ namespace BelowZeroDive
             catch (SocketException e) { error = e.Message; menu = true; }
         }
 
-        void StopLink() {Expedition.Active=null;if(Construction.Active!=null){Construction.Active.Dispose();Construction.Active=null;}if(Fleet.Active!=null){Fleet.Active.Dispose();Fleet.Active=null;} if(SharedStation.Active!=null){SharedStation.Active.Dispose();SharedStation.Active=null;} Harvest.Active=null; if (link != null) link.Dispose(); link = null; }
+        void StopLink() {Wildlife.Active=null;Expedition.Active=null;if(Construction.Active!=null){Construction.Active.Dispose();Construction.Active=null;}if(Fleet.Active!=null){Fleet.Active.Dispose();Fleet.Active=null;} if(SharedStation.Active!=null){SharedStation.Active.Dispose();SharedStation.Active=null;} Harvest.Active=null; if (link != null) link.Dispose(); link = null; }
         void OnDestroy() { StopLink(); }
         void OnGUI()
         {
@@ -119,9 +119,10 @@ namespace BelowZeroDive
                 var station=new SharedStation(link,host,slot,this);
                 SharedStation.Active=station;var fleet=new Fleet(host,link,this,slot);Fleet.Active=fleet;var builds=new Construction(host,this,link,slot);Construction.Active=builds;
                 var expedition=new Expedition(host,link,slot);Expedition.Active=expedition;
+                var wildlife=new Wildlife(host,link,this);Wildlife.Active=wildlife;
                 var harvestOut=link.Outgoing;var harvestIn=link.Incoming;
-                link.Outgoing=()=>harvestOut()+"#"+station.Outgoing()+"#"+station.FriendOut()+"#"+fleet.Out()+"#"+builds.Out()+"#"+expedition.Out();
-                link.Incoming=data=>{var f=data.Split('#');if(f.Length==5 || f.Length==6){harvestIn(f[0]);station.Incoming(f[1]);station.FriendIn(f[2]);fleet.In(f[3]);builds.In(f[4]);if(f.Length==6)expedition.In(f[5]);}};
+                link.Outgoing=()=>harvestOut()+"#"+station.Outgoing()+"#"+station.FriendOut()+"#"+fleet.Out()+"#"+builds.Out()+"#"+expedition.Out()+"#"+wildlife.Frame();
+                link.Incoming=data=>{var f=data.Split('#');if(f.Length>=5 && f.Length<=7){harvestIn(f[0]);station.Incoming(f[1]);station.FriendIn(f[2]);fleet.In(f[3]);builds.In(f[4]);if(f.Length>=6)expedition.In(f[5]);if(f.Length==7)wildlife.Receive(f[6]);}};
                 hosting = host;
                 error = "";
             }

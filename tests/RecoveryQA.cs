@@ -8,6 +8,51 @@ using BelowZeroDive;
 
 public partial class PairQA
 {
+    IEnumerator WildlifeTest(){
+        var asset=CraftData.GetPrefabForTechTypeAsync(TechType.BruteShark,false);yield return asset;
+        string file=Path.Combine(signals,"shark-id");
+        if(role=="host")File.WriteAllText(file,Guid.NewGuid().ToString("D"));
+        while(!File.Exists(file))yield return null;
+        var obj=Instantiate(asset.GetResult(),Player.main.transform.position+Vector3.right*(role=="host"?4:11),Quaternion.identity);
+        obj.GetComponent<PrefabIdentifier>().Id=File.ReadAllText(file);
+        var health=obj.GetComponent<LiveMixin>();yield return null;
+        if(role=="host"){
+            health.TakeDamage(7,obj.transform.position,DamageType.Normal,null);
+            File.WriteAllText(Path.Combine(signals,"shark-health"),health.health.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            float before=health.health;
+            while(!Has("guest-shark"))yield return null;
+            while(health.health>=before)yield return null;
+            Signal("host-received-strike");
+            while(!Has("guest-read-strike"))yield return null;
+            health.Kill(DamageType.Normal);
+            while(!Has("guest-shark-dead"))yield return null;
+        }else{
+            while(!Has("shark-health"))yield return null;
+            var expected=float.Parse(File.ReadAllText(Path.Combine(signals,"shark-health")),System.Globalization.CultureInfo.InvariantCulture);
+            if(expected>=health.maxHealth)throw new Exception("Host shark did not take damage");
+            float limit=Time.realtimeSinceStartup+18;
+            while(Math.Abs(health.health-expected)>.01f && Time.realtimeSinceStartup<limit)yield return null;
+            if(Math.Abs(health.health-expected)>.01f)throw new Exception("Wildlife snapshot missing: local "+health.health+" expected "+expected+" at "+obj.transform.position);
+            Signal("guest-observed-shark");
+            var blade=CraftData.GetPrefabForTechTypeAsync(TechType.Knife,false);yield return blade;
+            var objKnife=CraftData.InstantiateFromPrefab(blade.GetResult(),TechType.Knife,true);
+            var pickup=objKnife.GetComponent<Pickupable>();pickup.Pickup(false);
+            var inventoryItem=Inventory.main.container.AddItem(pickup);
+            Inventory.main.quickSlots.DeselectImmediate();if(Inventory.main.quickSlots.GetSlotBinding(0)!=TechType.Knife)Inventory.main.quickSlots.Bind(0,inventoryItem);Inventory.main.quickSlots.SelectImmediate(0);
+            var knife=objKnife.GetComponent<Knife>();
+            limit=Time.realtimeSinceStartup+5;
+            while(Inventory.main.GetHeldTool()!=knife && Time.realtimeSinceStartup<limit)yield return null;
+            if(Inventory.main.GetHeldTool()!=knife)throw new Exception("Unable to equip QA knife");
+            Player.main.SetPosition(obj.transform.position+Vector3.up);yield return new WaitForSecondsRealtime(.4f);
+            health.TakeDamage(knife.damage,obj.transform.position,knife.damageType,Player.main.gameObject);
+            Signal("guest-shark");
+            while(!Has("host-received-strike") || health.health>=expected)yield return null;
+            Signal("guest-read-strike");
+            while(health && health.IsAlive())yield return null;
+            Signal("guest-shark-dead");
+        }
+        Destroy(obj);
+    }
     IEnumerator ExpeditionTest(){
         var first=TechType.PrecursorIonBattery;var second=TechType.ExosuitDrillArmModule;
         if(KnownTech.Contains(first)||KnownTech.Contains(second))throw new Exception("Expedition requires undiscovered tech");
@@ -24,13 +69,21 @@ public partial class PairQA
             while(!KnownTech.Contains(first) || Math.Abs(DayNightCycle.main.GetDayScalar()-.86f)>.04f)yield return null;
             PDAEncyclopedia.Add(page,false,false);KnownTech.Add(second,false,false);
         }
+        yield return LockerCraftTest();
+        yield return WildlifeTest();
         var story=Story.StoryGoalManager.main;
+        var location=story.locationGoalTracker.goalData.goals.FirstOrDefault(g=>g!=null && g.goalType==Story.GoalType.Story && !story.IsGoalComplete(g.key));
         if(role=="guest"){
+            if(location!=null){File.WriteAllText(Path.Combine(signals,"story-location"),location.key);story.OnGoalComplete(location.key);}
             story.OnGoalComplete(story.alanDownloadedGoal);
             while(!story.IsGoalComplete(story.alanTransferedGoal))yield return null;
             if(story.IsAlanOnboard())throw new Exception("AL-AN remained onboard after transfer");
         }else{
             while(!story.IsAlanOnboard())yield return null;
+            if(Has("story-location")){
+                while(!story.IsGoalComplete(File.ReadAllText(Path.Combine(signals,"story-location"))))yield return null;
+                Signal("host-received-location");
+            }
             story.OnGoalComplete(story.alanTransferedGoal);
         }
         SeaTruckMotor cab=null;
