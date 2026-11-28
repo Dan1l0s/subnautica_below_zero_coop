@@ -70,6 +70,8 @@ namespace BelowZeroDive
                 var obj=pair.Value;
                 if((obj.transform.position-populationCenter).sqrMagnitude>=PopulationRadius*PopulationRadius)continue;
                 if(wantedPopulation.ContainsKey(pair.Key)){existing.Add(pair.Key);continue;}
+                // A miner can already be striking an outcrop as a neighbouring cell arrives.
+                if(obj.GetComponent<BreakableResource>() && (Player.main.transform.position-obj.transform.position).sqrMagnitude<=9)continue;
                 hiddenPopulation[obj]=pair.Key;obj.SetActive(false);
             }
             foreach(var pair in hiddenPopulation.ToArray()){
@@ -90,6 +92,9 @@ namespace BelowZeroDive
                 if(!Enum.TryParse(fields[0],out type) || !ParseCoordinates(fields,1,out point))yield break;
                 var asset=CraftData.GetPrefabForTechTypeAsync(type,false);yield return asset;
                 if(Active!=this || !hasPopulation || !wantedPopulation.ContainsKey(key) || removed.Contains(key) || stones.ContainsKey(key) || !asset.GetResult())yield break;
+                Pickupable existingItem;BreakableResource existingRock;
+                if(loaded.TryGetValue(key,out existingItem) && Loose(existingItem) ||
+                    rocks.TryGetValue(key,out existingRock) && existingRock && existingRock.gameObject.activeInHierarchy)yield break;
                 var obj=UnityEngine.Object.Instantiate(asset.GetResult(),point,rotation);
                 replicas[key]=obj;
                 var item=obj.GetComponent<Pickupable>();if(item){anchors[item]=key;loaded[key]=item;}

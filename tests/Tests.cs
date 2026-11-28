@@ -31,10 +31,14 @@ class Tests {
     string fishKey="Fish.ArcticPeeper:"+Guid.NewGuid().ToString("D");
     Check(harvest.Claim(fishKey,ticket,recipient) && !new HarvestLedger(path).Claim(fishKey,Guid.NewGuid().ToString("N"),recipient)
         && ItemData.Valid("ArcticPeeper!Fresh"),"one durable catch per host fish identity");
+    string tankFish="Fish.ArcticPeeper:"+Guid.NewGuid().ToString("D");
+    string tankOwner="B"+Guid.NewGuid().ToString("N");
+    Check(harvest.Claim(tankFish,ticket,tankOwner) && new HarvestLedger(path).Recipients[tankFish]==tankOwner &&
+        !new HarvestLedger(path).Claim(tankFish,Guid.NewGuid().ToString("N"),recipient),"aquarium catch survives restart and cannot also enter a backpack");
     File.AppendAllText(path,"Titanium:7:8:");
     harvest=new HarvestLedger(path);
     Check(harvest.Owner(legacy)==ticket && harvest.Recipients[fresh]==recipient &&
-        !harvest.Claim(fresh,Guid.NewGuid().ToString("N"),recipient) && harvest.Recipients[fishKey]==recipient && harvest.Entries.Count==3,
+        !harvest.Claim(fresh,Guid.NewGuid().ToString("N"),recipient) && harvest.Recipients[fishKey]==recipient && harvest.Entries.Count==4,
         "legacy claim and grant survived interrupted append; duplicate rejected");
     foreach(string cut in new[]{"before","after"}){
       var start=new ProcessStartInfo(typeof(Tests).Assembly.Location,cut+" \""+root+"\""){UseShellExecute=false,RedirectStandardOutput=true,CreateNoWindow=true};

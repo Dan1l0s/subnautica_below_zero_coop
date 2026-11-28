@@ -100,6 +100,15 @@ public partial class PairQA
             Signal("guest-hull-dry");
         }
     }
+    IEnumerator CheckCellPair(){
+        yield return AwaitLoot(()=>Has("host-ready") && Has("guest-ready"),"both loaded worlds",120);
+        ReturnToWater(site);
+        if(role=="host")yield return CreateHabitat(b=>{});
+        Base habitat=null;
+        yield return AwaitLoot(()=>{habitat=FindObjectsOfType<Base>().FirstOrDefault(b=>b.isPlaced && !b.isGhost && (b.transform.position-site).sqrMagnitude<400);return habitat;}, "shared habitat for lighting",45);
+        yield return CheckCellLighting(habitat);
+        Signal(role+"-pass");
+    }
     IEnumerator CheckBaseUtilities(Base habitat){
         var relay=habitat.GetComponent<PowerRelay>();var flood=habitat.GetComponent<BaseFloodSim>();
         if(!relay||!flood)throw new Exception("Base has no native relay or flood simulator");
@@ -124,6 +133,24 @@ public partial class PairQA
             while(!Has("base-drained") || Math.Abs(relay.GetPower()-75)>.1f || grid.Any(v=>Math.Abs(v)>.001f))yield return null;
             Signal("guest-read-drain");
         }
+        yield return CheckCellLighting(habitat);
+    }
+    IEnumerator CheckCellLighting(Base habitat){
+        yield return AwaitLoot(()=>View()!=null && View().utilities!=null && View().utilities.Any(u=>u.unpowered!=null),"cell power in world snapshot",45);
+        var lamps=(BaseCellLighting[])AccessTools.Field(typeof(Base),"cellLighting").GetValue(habitat);
+        int index=Array.FindIndex(lamps,lamp=>lamp);
+        if(index<0)throw new Exception("No controllable base cell");
+        var point=habitat.GetCellPointFromIndex(index);
+        Signal(role+"-cell-loaded");
+        yield return AwaitLoot(()=>Has("guest-cell-loaded") && Has("host-cell-loaded"),"both loaded cell lighting",90);
+        if(!lamps[index].cellPowered)throw new Exception("Expected lit base cell before switch");
+        if(role=="guest")habitat.SetPowered(point,false);
+        yield return AwaitLoot(()=>!lamps[index].cellPowered,"guest switched cell off on "+role,30);
+        Signal(role+"-cell-dark");
+        yield return AwaitLoot(()=>Has("guest-cell-dark") && Has("host-cell-dark"),"both observed dark cell",30);
+        if(role=="host")habitat.SetPowered(point,true);
+        yield return AwaitLoot(()=>lamps[index].cellPowered,"host restored cell lighting on "+role,30);
+        Signal(role+"-cell-lit");
     }
     static PowerSource Supply(Base b){
         var source=new GameObject("QA power after load").AddComponent<PowerSource>();

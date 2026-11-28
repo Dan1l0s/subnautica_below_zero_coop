@@ -77,7 +77,8 @@ namespace BelowZeroDive
             var trailer=craft.c as SeaTruckSegment;
             var row=craft.id+","+craft.tech+","+Pose(craft.c.transform);
             var cab=craft.c as SeaTruckMotor;
-            if(cab)return row+","+(StockPower(cab)?"1":"0");
+            if(cab){var lamps=cab.GetComponentInChildren<SeaTruckLights>(true);
+                return row+","+(StockPower(cab)?"1":"0")+","+(lamps && lamps.lightsActive?"1":"0");}
             if(!trailer)return row;
             var front=trailer.frontConnection.GetConnection();
             if(craft.bins==null)craft.bins=trailer.GetComponentsInChildren<StorageContainer>(true);
@@ -101,7 +102,7 @@ namespace BelowZeroDive
             foreach(var c in UnityEngine.Object.FindObjectsOfType<Hoverbike>())Register(c,TechType.Hoverbike);
             foreach(var c in UnityEngine.Object.FindObjectsOfType<Exosuit>())Register(c,TechType.Exosuit);
             foreach(var k in list.Where(pair=>!pair.Value.c).Select(pair=>pair.Key).ToArray())list.Remove(k);
-            catalogBytes=System.Text.Encoding.ASCII.GetBytes("-"+string.Join(";",list.Values.Select(v=>Row(v)+HullRow(v)).Concat(wrecks.Select(id=>"!"+id)).ToArray()));
+            catalogBytes=System.Text.Encoding.ASCII.GetBytes("-"+string.Join(";",list.Values.Select(v=>Row(v)+HullRow(v)+ArmRow(v)+ModulePower(v)).Concat(wrecks.Select(id=>"!"+id)).ToArray()));
         }
         readonly Dictionary<string,string> couplings=new Dictionary<string,string>();
         readonly Dictionary<string,bool> remotePower=new Dictionary<string,bool>();
@@ -504,12 +505,19 @@ namespace BelowZeroDive
                 if(row.Length==33 && row[0]=='!' && CargoStore.Identifier(row.Substring(1))){string id=row.Substring(1);wrecks.Add(id);DiscardWreck(id);continue;}
                 var values=row.Split('/');var f=values[0].Split(',');Vector3 p;Quaternion q;TechType tech;
                 if((f.Length!=3&&f.Length!=4&&f.Length!=5&&f.Length!=6)||!CargoStore.Identifier(f[0])||!Enum.TryParse(f[1],out tech)||(tech!=TechType.SeaTruck&&tech!=TechType.Hoverbike&&tech!=TechType.Exosuit&&!IsModule(tech))||!ReadPose(f[2],out p,out q))continue;
-                if(tech==TechType.SeaTruck && f.Length==4)remotePower[f[0]]=f[3]=="1";
+                if(tech==TechType.SeaTruck && f.Length>=4)remotePower[f[0]]=f[3]=="1";
                 if(IsModule(tech)){if((f.Length!=5 && !(f.Length==6 && tech==TechType.SeaTruckDockingModule)) || (f[3]!="-"&&!CargoStore.Identifier(f[3])))continue;couplings[f[0]]=f[3];binIds[f[0]]=f[4].Length==0?new string[0]:f[4].Split(':');}
                 if(tech==TechType.SeaTruckDockingModule && f.Length==6 && (f[5]=="-"||CargoStore.Identifier(f[5])))dockedSuits[f[0]]=f[5];
                 catalogIds.Add(f[0]);removedModules.Remove(f[0]);
-                if(values.Length==2)ReadHull(f[0],values[1]);
-                Craft v;if(list.TryGetValue(f[0],out v)&&v.c){ApplyHull(v);BindBins(f[0],v);if(v.c!=riding && v.id!=hostPilot && !(tech==TechType.Exosuit && v.c.GetComponent<Dockable>() && v.c.GetComponent<Dockable>().isDocked) && (!IsModule(tech)||f[3]=="-"))MoveCraft(v,p,q);}
+                if(values.Length>=2)ReadHull(f[0],values[1]);
+                Craft v;if(list.TryGetValue(f[0],out v)&&v.c){if(tech==TechType.SeaTruck && f.Length>=5){
+                        var lamps=v.c.GetComponentInChildren<SeaTruckLights>(true);
+                        if(lamps && lamps.powerRelay)cabRelays[lamps.powerRelay]=v.id;
+                        if(v.c!=riding)SetCabLights(v.c,f[4]);
+                    }
+                    if(IsModule(tech))ReadModulePower(v,values);
+                    if(tech==TechType.Exosuit && values.Length==3)ReceiveArms(v,values[2]);
+                    ApplyHull(v);BindBins(f[0],v);if(v.c!=riding && v.id!=hostPilot && !(tech==TechType.Exosuit && v.c.GetComponent<Dockable>() && v.c.GetComponent<Dockable>().isDocked) && (!IsModule(tech)||f[3]=="-"))MoveCraft(v,p,q);}
                 else if(spawning.Add(f[0]))runner.StartCoroutine(Spawn(f[0],tech,p,q,world));
             }
             foreach(var id in couplings.Keys.Where(key=>!catalogIds.Contains(key)).ToArray()){
@@ -524,12 +532,12 @@ namespace BelowZeroDive
                 string motion=pilot==null?".":pilot.id+","+Pose(pilot.c.transform);
                 return catalog.Serve(remoteAck,()=>catalogBytes)+"~"+answer+"~"+motion+"~"+dockReply+"~"+hullAck+"~"+chairAck;
             }
-            return catalog.Request+"~"+asked+"~"+nonce+"~"+(riding?Pose(riding.transform):".")+"~"+F(thrustSeconds)+"~"+dockRequest+"~"+hullRequest+"~"+ChairRequest;
+            return catalog.Request+"~"+asked+"~"+nonce+"~"+(riding?Pose(riding.transform):".")+"~"+F(thrustSeconds)+"~"+dockRequest+"~"+hullRequest+"~"+ChairRequest+"~"+CabLightSetting(riding);
         }
         public void In(string data){
             if(world==null||data==".")return;var f=data.Split('~');
-            if(host && f.Length>=4 && f.Length<=8){
-                if(f.Length==8)AcceptChair(f[7]);
+            if(host && f.Length>=4 && f.Length<=9){
+                if(f.Length>=8)AcceptChair(f[7]);
                 if(f.Length>=7)AcceptHullChange(f[6]);
                 if(f.Length>=6)DockCommand(f[5]);
                 remoteAck=f[0];answer=".";Craft v;
@@ -554,6 +562,7 @@ namespace BelowZeroDive
                     }
                 }
                 Freeze(v,true);answer=f[2]+",ok";
+                if(renew && motor && f.Length==9)SetCabLights(motor,f[8]);
                 if(renew && f[3]!="."){
                     Vector3 pos;Quaternion rot;if(ReadPose(f[3],out pos,out rot)&&(player-pos).sqrMagnitude<225&&(pos-v.c.transform.position).sqrMagnitude<900)ReceiveMotion(v,pos,rot);
                 }

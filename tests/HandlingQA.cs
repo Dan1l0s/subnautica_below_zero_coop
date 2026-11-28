@@ -271,6 +271,15 @@ public partial class PairQA {
                 yield return new WaitForSecondsRealtime(4);
                 if(Player.main.oxygenMgr.GetOxygenAvailable()+.1f<oxygen)throw new Exception("Lost oxygen inside powered train "+role);
                 Signal(role+"-breathing-"+driver);
+                var lamps=cab.GetComponentInChildren<SeaTruckLights>(true);
+                if(!lamps || !lamps.floodLight)throw new Exception("No native headlights");
+                foreach(bool lightState in new[]{false,true}){
+                    string marker=driver+"-headlights-"+lightState;
+                    if(pilot)lamps.lightsActive=lightState;
+                    yield return AwaitLoot(()=>lamps.lightsActive==lightState && lamps.floodLight.activeSelf==lightState,"actual headlights "+marker,18);
+                    Signal(role+"-"+marker);
+                    yield return AwaitLoot(()=>Has("host-"+marker) && Has("guest-"+marker),"both saw "+marker,30);
+                }
                 Signal(role+"-handling-ready-"+driver);
                 while(!Has("host-handling-ready-"+driver)||!Has("guest-handling-ready-"+driver))yield return null;
                 foreach(var phase in new[]{"right","left","flick"}){

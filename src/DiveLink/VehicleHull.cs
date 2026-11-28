@@ -16,7 +16,7 @@ namespace BelowZeroDive
         static LiveMixin Hull(Component c){return c?c.GetComponent<LiveMixin>():null;}
         static string HullRow(Craft craft){
             var hull=Hull(craft.c);
-            return hull && hull.health>0?"/"+F(hull.health):"";
+            return hull && hull.health>0?"/"+F(hull.health):"/";
         }
         void ReadHull(string id,string field){
             float hp;

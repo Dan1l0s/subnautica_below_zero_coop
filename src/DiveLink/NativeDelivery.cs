@@ -29,13 +29,16 @@ namespace BelowZeroDive
             if(!File.Exists(f))CargoStore.Publish(f,slotName);
             boundHere=File.ReadAllText(f)==slotName;bindingWorld=world;
         }
+        internal bool AquariumHasRoom(string id){
+            BoxView box;return store!=null && nearby.TryGetValue(id,out box) && Count(Box(id))<box.capacity;
+        }
         internal bool AwardHarvest(string key,string recipient){
-            if(store==null || !CargoStore.Identifier(recipient))return false;
+            if(store==null || !HarvestLedger.ValidRecipient(recipient))return false;
             string id=CargoStore.Id("harvest|"+key);
             if(store.Find(id)!=null)return true;
             var token=key.Split(':')[0];
             string kind=token.StartsWith("Fish.",StringComparison.Ordinal)?token.Substring(5)+"!Fresh":HarvestLedger.MineralName(token);
-            bool ok=store.Move(id,kind,"-","N"+recipient,0);
+            bool ok=store.Move(id,kind,"-",recipient.Length==33?recipient:"N"+recipient,0);
             if(ok)scanAt=0;
             return ok;
         }

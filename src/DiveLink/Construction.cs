@@ -44,7 +44,13 @@ namespace BelowZeroDive
             loadedDeletes=true;
         }
         internal void Deleted(Base b){
-            if(!host || !b || b.isGhost || World==null)return;
+            if(!b || b.isGhost || World==null)return;
+            if(!host){
+                string key=BaseKey(b),prior;
+                if(!revisions.TryGetValue(key,out prior))return;
+                Queue(Raw(b),prior,new StationView{world=World,bases=new FloorPlan[0],boxes=new BoxView[0],items=new ItemView[0],removed=new[]{key}});
+                awaitingGrid[key]="removed";return;
+            }
             var raw=Raw(b);Guid uid;if(!Guid.TryParse(raw,out uid))return;
             Fleet.ReplaceRecord(Path.Combine(folder,World,"removed-bases",raw+".removed"),raw);
             deletedBases.Add(raw);
@@ -128,6 +134,12 @@ namespace BelowZeroDive
             CargoStore.Publish(Path.Combine(dir,name),raw+"|"+previous+"|"+Convert.ToBase64String(state.Pack()));
         }
 
+        internal void SectionRemoved(Base b){
+            if(!b || b.isGhost || closed || host)return;
+            string pending;
+            if(awaitingGrid.TryGetValue(BaseKey(b),out pending) && pending=="removed")return;
+            Finished(b);
+        }
         public void Finished(Base b){
             if(Applying||World==null||!b)return;
             if(host){if(File.Exists(ParentPath(Raw(b))))RememberParent(b);return;}
@@ -193,8 +205,20 @@ namespace BelowZeroDive
                 try{state=StationView.Unpack(Convert.FromBase64String(f[2]));}
                 catch(InvalidDataException e){Debug.LogWarning("Dive Link rejected invalid build plan: "+e.Message);yield break;}
                 if(state.world!=World)yield break;
-                if(state.bases.Length==1&&state.boxes.Length==0){
+                if(state.removed!=null && state.removed.Length==1 && state.bases.Length==0 && state.boxes.Length==0){
+                    string key=state.removed[0];
+                    Base b=Find(key);
+                    if(!b){ok=deletedBases.Any(rawId=>CargoStore.Id(rawId)==key);yield break;}
+                    if(Stamp(World,FloorPlan.Read(b,key))!=f[1] || b.GetComponentsInChildren<Constructable>().Any(c=>c.constructed && !(c is ConstructableBase)))yield break;
+                    AccessTools.Method(typeof(Base),"OnPreDestroy").Invoke(b,null);UnityEngine.Object.Destroy(b.gameObject);ok=true;
+                }else if(state.bases.Length==1&&state.boxes.Length==0){
                     FloorPlan p=state.bases[0];Base b=Find(p.id);
+                    if(f[1].StartsWith("cell:",StringComparison.Ordinal)){
+                        var edit=f[1].Split(':');int index;
+                        if(!b || edit.Length!=4 || Stamp(World,FloorPlan.Read(b,p.id))!=edit[1] ||
+                            !int.TryParse(edit[2],out index) || !CanSwitchCell(b,index) || (edit[3]!="0" && edit[3]!="1"))yield break;
+                        b.SetPowered(b.GetCellPointFromIndex(index),edit[3]=="1");ok=true;yield break;
+                    }
                     if(b){
                         var before=FloorPlan.Read(b,p.id);string old=Stamp(World,before);
                         if(old!=Stamp(World,p)){if(old!=f[1] && LegacyStamp(World,before)!=f[1])yield break;ApplyGrid(b,p);}
@@ -237,6 +261,10 @@ namespace BelowZeroDive
     }
     [HarmonyPatch(typeof(Base),"OnPreDestroy")]static class RemovedBase{
         static void Prefix(Base __instance){if(Construction.Active!=null)Construction.Active.Deleted(__instance);}
+    }
+    [HarmonyPatch(typeof(BaseDeconstructable),"Deconstruct")]static class SectionDeconstruction{
+        static void Prefix(BaseDeconstructable __instance,out Base __state){__state=__instance.GetComponentInParent<Base>();}
+        static void Postfix(Base __state){if(Construction.Active!=null)Construction.Active.SectionRemoved(__state);}
     }
     [HarmonyPatch(typeof(BaseGhost),"Finish")]static class CompletedBase{
         static void Postfix(BaseGhost __instance){if(Construction.Active!=null)Construction.Active.Finished(__instance.TargetBase);}

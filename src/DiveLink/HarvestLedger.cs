@@ -32,12 +32,13 @@ namespace BelowZeroDive
             foreach (string line in File.ReadAllLines(path))
             {
                 string[] f = line.Split('|');
-                if ((f.Length != 2 && f.Length != 3) || (f.Length==3 && !ValidTicket(f[2])) || !ValidKey(f[0]) || !ValidTicket(f[1]) || owners.ContainsKey(f[0]))
+                if ((f.Length != 2 && f.Length != 3) || (f.Length==3 && !ValidRecipient(f[2])) || !ValidKey(f[0]) || !ValidTicket(f[1]) || owners.ContainsKey(f[0]))
                     throw new InvalidDataException("Повреждён журнал добычи.");
                 owners.Add(f[0], f[1]); Entries.Add(f[0]+"|"+f[1]);
                 if(f.Length==3)Recipients.Add(f[0],f[2]);
             }
         }
+        internal static bool ValidRecipient(string s){return ValidTicket(s) || (s!=null && s.StartsWith("B",StringComparison.Ordinal) && s.Length==33 && ValidTicket(s.Substring(1)));}
         public static bool ValidTicket(string s) { Guid id; return Guid.TryParseExact(s, "N", out id); }
         internal static readonly HashSet<string> OutcropTypes=new HashSet<string>(StringComparer.Ordinal){
             "LimestoneChunk","SandstoneChunk","BasaltChunk","ShaleChunk","ObsidianChunk","CalciumChunk"
@@ -58,7 +59,7 @@ namespace BelowZeroDive
         public string Owner(string key) { string value; return owners.TryGetValue(key,out value) ? value : ""; }
         public bool Claim(string key, string ticket,string recipient=null)
         {
-            if (!ValidKey(key) || !ValidTicket(ticket) || (recipient!=null && !ValidTicket(recipient))) return false;
+            if (!ValidKey(key) || !ValidTicket(ticket) || (recipient!=null && !ValidRecipient(recipient))) return false;
             if (owners.ContainsKey(key)) return owners[key] == ticket;
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             using (var f = new FileStream(path,FileMode.Append,FileAccess.Write,FileShare.Read))

@@ -138,6 +138,8 @@ public partial class PairQA:BaseUnityPlugin
         Signal(role+"-world");
         while(Fleet.Active==null||Construction.Active==null||Construction.Active.World==null)yield return null;
         Signal(role+"-ready");
+        if(Environment.GetEnvironmentVariable("DIVELINK_QA_CELL_LIGHT")=="1"){yield return CheckCellPair();yield break;}
+        if(Environment.GetEnvironmentVariable("DIVELINK_QA_MODULE_USE")=="1"){yield return UseTrainModules();yield break;}
         if(Environment.GetEnvironmentVariable("DIVELINK_QA_NATIVE_BUILD")=="1"){yield return BuilderRoundTrip();yield break;}
         if(manualPlay){
             var link=(DiveLink)AccessTools.Field(typeof(Fleet),"link").GetValue(Fleet.Active);
@@ -275,6 +277,16 @@ public partial class PairQA:BaseUnityPlugin
         File.WriteAllText(Path.Combine(signals,role+"-drill-observation"),slot+"="+kind);
         yield return AwaitLoot(()=>Has("host-drill-observation") && Has("guest-drill-observation"),"two equipment observations");
         if(kind!=drill.ToString())throw new Exception("Missing shared drill on "+role+": "+slot+"="+kind);
+        if(role=="guest"){
+            if(suit.modules.RemoveItem(slot,false,false)!=null)throw new Exception("Guest extracted mirrored equipment");
+            Signal("guest-checked-drill");
+        }else{
+            yield return AwaitLoot(()=>Has("guest-checked-drill"),"guest observed equipped drill");
+            var removed=suit.modules.RemoveItem(slot,false,false);
+            if(removed==null || removed.item.GetTechType()!=drill)throw new Exception("Host could not remove drill");
+            Destroy(removed.item.gameObject);
+        }
+        yield return AwaitLoot(()=>suit.modules.GetItemInSlot(slot)==null,"drill removed on "+role,30);
         Signal(role+"-pass");
     }
     IEnumerator OtherVehicles(){
@@ -544,7 +556,7 @@ public partial class PairQA:BaseUnityPlugin
         }
     }
     SeaTruckMotor commissionedCab;
-    IEnumerator CreateTrain(Action<SeaTruckMotor> done){
+    IEnumerator CreateTrain(Action<SeaTruckMotor> done,TechType[] moduleTypes=null){
         var req=CraftData.GetPrefabForTechTypeAsync(TechType.SeaTruck,false);yield return req;
         var truck=commissionedCab;
         if(truck)truck.transform.SetPositionAndRotation(site+Vector3.back*12,Quaternion.identity);
@@ -554,13 +566,44 @@ public partial class PairQA:BaseUnityPlugin
             if(!socket.GetBatteryGameObject())yield return socket.SetBatteryAsync(TechType.PowerCell,1,new TaskResult<InventoryItem>());
         }
         var previous=truck.truckSegment;
-        foreach(var type in new[]{TechType.SeaTruckStorageModule,TechType.SeaTruckSleeperModule}){
+        foreach(var type in moduleTypes??new[]{TechType.SeaTruckStorageModule,TechType.SeaTruckSleeperModule}){
             var part=CraftData.GetPrefabForTechTypeAsync(type,false);yield return part;
             var module=Instantiate(part.GetResult(),previous.transform.position-previous.transform.forward*6,previous.transform.rotation).GetComponent<SeaTruckSegment>();
             LargeWorldEntity.Register(module.gameObject);module.frontConnection.SetConnectedTo(previous.rearConnection);
             previous=module;
         }
         done(truck);
+    }
+    IEnumerator UseTrainModules(){
+        yield return AwaitLoot(()=>Has("host-ready") && Has("guest-ready"),"both worlds",75);
+        ReturnToWater(site);
+        if(role=="host")yield return CreateTrain(cab=>{},new[]{TechType.SeaTruckAquariumModule,TechType.SeaTruckTeleportationModule});
+        yield return AwaitLoot(()=>FindObjectOfType<SeaTruckAquarium>() && FindObjectOfType<SeaTruckTeleporter>(),"module pair",45);
+        var tank=FindObjectOfType<SeaTruckAquarium>();var tele=FindObjectOfType<SeaTruckTeleporter>();
+        yield return AwaitLoot(()=>tele.isPowered && tele.isConstructed,"native tether target online",45);
+        var tankKey=Path.Combine(signals,"tank-id");
+        if(role=="host")File.WriteAllText(tankKey,CargoStore.Id(tank.storageContainer.storageRoot.Id));
+        yield return AwaitLoot(()=>File.Exists(tankKey),"tank identity");
+        var box=File.ReadAllText(tankKey);
+        yield return AwaitLoot(()=>View()!=null && View().boxes.Any(b=>b.id==box),"aquarium in station snapshot");
+        if(role=="host"){
+            var asset=CraftData.GetPrefabForTechTypeAsync(TechType.ArcticPeeper,false);yield return asset;
+            var fish=Instantiate(asset.GetResult(),tank.transform.position,Quaternion.identity).GetComponent<Pickupable>();
+            string fishId=CargoStore.Id("harvest|Fish.ArcticPeeper:"+fish.GetComponent<PrefabIdentifier>().Id);
+            File.WriteAllText(Path.Combine(signals,"tank-fish"),fishId);
+            AccessTools.Method(typeof(SeaTruckAquarium),"Collect").Invoke(tank,new object[]{fish});
+        }
+        yield return AwaitLoot(()=>Has("tank-fish") && View().items.Count(i=>i.id==File.ReadAllText(Path.Combine(signals,"tank-fish")) && i.owner=="B"+box && i.kind.StartsWith("ArcticPeeper"))==1,"shared fish in aquarium",35);
+        if(role=="guest"){
+            var asset=CraftData.GetPrefabForTechTypeAsync(TechType.TeleportationTool,false);yield return asset;
+            var tool=Instantiate(asset.GetResult()).GetComponent<TeleportationTool>();
+            ReturnToWater(tele.transform.position+Vector3.forward*20);
+            AccessTools.Method(typeof(TeleportationTool),"MovePlayer").Invoke(tool,null);
+            if((Player.main.currentInterior as SeaTruckSegment)!=(SeaTruckSegment)AccessTools.Method(typeof(SeaTruckSegment),"GetFirstSegment").Invoke(tele.truckSegment,null) || Vector3.Distance(Player.main.transform.position,tele.playerSpawnPos.position)>2)throw new Exception("Tether missed module");
+            Signal("guest-landed-in-teleporter");
+        }
+        yield return AwaitLoot(()=>Has("guest-landed-in-teleporter"),"guest arrival");
+        Signal(role+"-pass");
     }
     IEnumerator CreateHabitat(Action<Base> created){
         yield return Base.InitializeAsync();yield return BaseGhost.InitializeAsync();

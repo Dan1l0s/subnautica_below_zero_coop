@@ -31,6 +31,21 @@ namespace BelowZeroDive {
             else if(story.IsGoalComplete(Sample))machine.hasSample=true;
         }
     }
+    // Trigger can immediately complete another compound goal and shrink the same list.
+    [HarmonyPatch(typeof(Story.CompoundGoalTracker),"NotifyGoalComplete")]
+    static class CompoundGoalDispatch {
+        static readonly System.Collections.Generic.HashSet<Story.CompoundGoal> executing=new System.Collections.Generic.HashSet<Story.CompoundGoal>();
+        static bool Prefix(System.Collections.Generic.HashSet<string> __0,System.Collections.Generic.List<Story.CompoundGoal> ___goals){
+            if(Expedition.Active==null)return true;
+            var snapshot=___goals.ToArray();
+            for(int i=snapshot.Length-1;i>=0;i--){
+                var goal=snapshot[i];if(!___goals.Contains(goal) || !executing.Add(goal))continue;
+                try{if(goal.Trigger(__0))___goals.Remove(goal);}
+                finally{executing.Remove(goal);}
+            }
+            return false;
+        }
+    }
     [HarmonyPatch(typeof(MobileExtractorMachine),"Start")]
     static class RestoreStoryExtractor {
         static void Prefix(MobileExtractorMachine __instance){StoryDevices.Restore(__instance);}

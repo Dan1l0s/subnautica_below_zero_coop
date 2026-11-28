@@ -86,7 +86,13 @@ namespace BelowZeroDive
                 }
                 if(!Loose(p))continue;
                 string key=Key(p); nextAnchors[p]=key;
-                if(loaded.ContainsKey(key)) ambiguous.Add(key);
+                Pickupable previousItem;GameObject mirror;
+                if(loaded.TryGetValue(key,out previousItem)){
+                    if(replicas.TryGetValue(key,out mirror) && (mirror==p.gameObject || mirror==previousItem.gameObject)){
+                        replicas.Remove(key);mirror.SetActive(false);UnityEngine.Object.Destroy(mirror);
+                        if(mirror==p.gameObject)continue;
+                    }else ambiguous.Add(key);
+                }
                 loaded[key]=p;
                 if(removed.Contains(key) && p!=pending) p.gameObject.SetActive(false);
             }
@@ -117,6 +123,21 @@ namespace BelowZeroDive
             var point=new Vector3(int.Parse(f[1]),int.Parse(f[2]),int.Parse(f[3]))*.1f;
             return Player.main && ((point-Player.main.transform.position).sqrMagnitude>256*256 || dropKeys.ContainsValue(key)) &&
                 (point-diver).sqrMagnitude<=36;
+        }
+        internal bool AquariumCollect(SeaTruckAquarium tank,Pickupable fish){
+            if(ledger==null)return false;
+            var storage=tank.storageContainer;
+            if(!storage || !storage.storageRoot || !fish || Wildlife.Active==null || SharedStation.Active==null)return false;
+            var key=Wildlife.Active.CatchKey(fish);string id=CargoStore.Id(storage.storageRoot.Id);
+            if(key==null || !SharedStation.Active.AquariumHasRoom(id) || removed.Contains(key))return false;
+            string owner="B"+id;
+            if(Commit(key,Guid.NewGuid().ToString("N"),owner)){
+                Remember(key);fish.gameObject.SetActive(false);
+                try{SharedStation.Active.AwardHarvest(key,owner);}
+                catch(IOException){deliveryDelayed=true;}
+                catch(UnauthorizedAccessException){deliveryDelayed=true;}
+            }
+            return false;
         }
         bool Commit(string key,string id,string recipient)
         {
