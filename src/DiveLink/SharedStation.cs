@@ -136,6 +136,7 @@ namespace BelowZeroDive
                 if(b.isGhost||!b.isPlaced)continue;
                 string id=Identity(b);if(id==null)continue;
 
+                RestorePowerCharges(b,id);
                 var p=FloorPlan.Read(b,id);if(p!=null){plans.Add(p);utilities.Add(HabitatState.Read(id,b));}
             }
             view=new StationView{world=store.World,utilities=utilities.ToArray(),removed=Construction.Active==null?null:Construction.Active.RemovedIds(),boxes=shared.OrderBy(b=>b.id).ToArray(),bases=plans.OrderBy(b=>b.id).ToArray(),

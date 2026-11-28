@@ -36,18 +36,48 @@ namespace BelowZeroDive
                 f.GetComponentInParent<Constructable>().constructed && f.logic && f.logic.currentTechType==TechType.None &&
                 habitat.IsPowered(f.transform.position));
         }
+        Dictionary<string,List<string>> unpaid;
+        static string PowerReceipt(string world,string order){return "DiveLink.Power."+world+"."+order;}
+        void RestorePowerCharges(Base habitat,string key){
+            if(!Ready())return;
+            var receipts=Story.StoryGoalManager.main.completedGoals;
+            if(unpaid==null)unpaid=store.PowerOrders.Where(entry=>!receipts.Contains(PowerReceipt(store.World,entry.Key)))
+                .GroupBy(entry=>entry.Value).ToDictionary(g=>g.Key,g=>g.Select(entry=>entry.Key).ToList());
+            List<string> orders;
+            if(!unpaid.TryGetValue(key,out orders))return;
+            var relay=habitat.GetComponent<PowerRelay>();
+            while(orders.Count>0 && relay && relay.GetPower()>=5){
+                string receipt=PowerReceipt(store.World,orders[orders.Count-1]);
+                if(!receipts.Contains(receipt)){
+                    float used;if(!PowerSystem.ConsumeEnergy(relay,5,out used))break;
+                    receipts.Add(receipt);
+                }
+                orders.RemoveAt(orders.Count-1);
+            }
+            if(orders.Count==0)unpaid.Remove(key);
+        }
         bool CraftFromLocker(BoxView box,string order,string spec){
             var fields=spec.Split(new[]{':'},2);TechType recipe;StorageContainer bin;
             if(fields.Length!=2||!Enum.TryParse(fields[0],out recipe)||Array.IndexOf(lockerRecipes,recipe)<0||
                 !KnownTech.Contains(recipe)||!local.TryGetValue(box.id,out bin)||!bin ||
                 order!=CargoStore.Id(store.World+"|"+box.id+"|"+recipe+"|"+fields[1]))return false;
-            var habitat=bin.GetComponentInParent<Base>();if(!habitat || !CanUseFabricator(habitat,bin))return false;
+            var habitat=bin.GetComponentInParent<Base>();if(!Ready() || !habitat || !CanUseFabricator(habitat,bin))return false;
+            string key=Identity(habitat);if(key==null)return false;
+            RestorePowerCharges(habitat,key);
+            if(unpaid==null || unpaid.ContainsKey(key))return false;
             var owner=Box(box.id);
             var holdings=store.Items.Where(i=>i.Owner==owner).Select(i=>new ItemView{id=i.Id,version=i.Version,kind=i.Kind}).ToArray();
             var inputs=Ingredients(recipe,holdings);int count=TechData.GetCraftAmount(recipe);
             if(inputs!=fields[1]||holdings.Length-inputs.Split(':').Length+count>box.capacity)return false;
             var relay=habitat.GetComponent<PowerRelay>();
-            return store.Recipe(order,owner,recipe.ToString(),count,inputs,()=>relay && CrafterLogic.ConsumeEnergy(relay,5));
+            bool powered=GameModeManager.GetOption<bool>(GameOption.TechnologyRequiresPower);
+            if(powered && (!relay || relay.GetPower()<5))return false;
+            if(!store.Recipe(order,owner,recipe.ToString(),count,inputs,null,powered?key:null))return false;
+            if(powered){
+                unpaid[key]=new List<string>{order};
+                RestorePowerCharges(habitat,key);
+            }
+            return true;
         }
     }
 }

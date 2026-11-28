@@ -20,6 +20,8 @@ namespace BelowZeroDive
         readonly string directory;
         readonly FileStream lease;
         readonly Dictionary<string,CargoItem> items = new Dictionary<string,CargoItem>();
+        readonly Dictionary<string,string> powerOrders=new Dictionary<string,string>();
+        public IEnumerable<KeyValuePair<string,string>> PowerOrders{get{return powerOrders;}}
         int sequence;
         public readonly string World;
         public IEnumerable<CargoItem> Items { get { return items.Values; } }
@@ -47,10 +49,10 @@ namespace BelowZeroDive
                 foreach(string file in logs){
                     if(Path.GetFileName(file)!=Filename(sequence+1))throw new InvalidDataException("Пропущена операция склада.");
                     string[] rec=File.ReadAllText(file).Split('|');
-                    if(rec.Length==7 && rec[0]=="craft"){
+                    if((rec.Length==7 || rec.Length==8) && rec[0]=="craft"){
                         int count;
-                        if(Id(string.Join("|",rec,0,6))!=rec[6] || !int.TryParse(rec[4],out count) ||
-                            !ApplyRecipe(rec[1],rec[2],rec[3],count,rec[5],false,null))
+                        if(Id(string.Join("|",rec,0,rec.Length-1))!=rec[rec.Length-1] || !int.TryParse(rec[4],out count) ||
+                            !ApplyRecipe(rec[1],rec[2],rec[3],count,rec[5],false,null,rec.Length==8?rec[6]:null))
                             throw new InvalidDataException("Повреждена запись изготовления.");
                         continue;
                     }
@@ -103,10 +105,11 @@ namespace BelowZeroDive
         }
         // Keep spent input identities to suppress items resurrected by an older native save.
         // All consumed inputs and all outputs share one durable sequence number.
-        public bool Recipe(string order,string owner,string kind,int count,string inputs,Func<bool> charge){
-            return ApplyRecipe(order,owner,kind,count,inputs,true,charge);
+        public bool Recipe(string order,string owner,string kind,int count,string inputs,Func<bool> charge,string powerBase=null){
+            return ApplyRecipe(order,owner,kind,count,inputs,true,charge,powerBase);
         }
-        bool ApplyRecipe(string order,string owner,string kind,int count,string inputs,bool write,Func<bool> charge){
+        bool ApplyRecipe(string order,string owner,string kind,int count,string inputs,bool write,Func<bool> charge,string powerBase){
+            if(powerBase!=null && !Identifier(powerBase))return false;
             if(!Identifier(order)||!Owner(owner)||owner[0]!='B'||!Plain(kind)||count<1||count>16)return false;
             var tokens=inputs.Split(':');if(tokens.Length>64)return false;
             var spent=new List<CargoItem>();
@@ -122,8 +125,10 @@ namespace BelowZeroDive
             if(write){
                 if(charge!=null && !charge())return false;
                 string record=string.Join("|",new[]{"craft",order,owner,kind,count.ToString(),inputs});
+                if(powerBase!=null)record+="|"+powerBase;
                 Publish(Path.Combine(directory,Filename(sequence+1)),record+"|"+Id(record));
             }
+            if(powerBase!=null)powerOrders.Add(order,powerBase);
             foreach(var item in spent){item.Owner="C"+order;item.Version++;}
             foreach(var id in products)items[id]=new CargoItem{Id=id,Kind=kind,Owner=owner,Version=1};
             sequence++;return true;

@@ -93,6 +93,43 @@ public partial class PairQA
             Signal("guest-read-drain");
         }
     }
+    static PowerSource Supply(Base b){
+        var source=new GameObject("QA power after load").AddComponent<PowerSource>();
+        source.transform.SetParent(b.transform,false);source.maxPower=135;source.power=90;
+        b.GetComponent<PowerRelay>().AddInboundPower(source);return source;
+    }
+    IEnumerator CraftBeforeCut(Base habitat,string box){
+        var relay=habitat.GetComponent<PowerRelay>();
+        if(role=="host"){
+            var source=Supply(habitat);
+            var asset=CraftData.GetPrefabForTechTypeAsync(TechType.Fabricator,false);yield return asset;
+            var fab=Instantiate(asset.GetResult(),habitat.GetComponent<SubRoot>().modulesRoot,false);
+            var furniture=fab.GetComponent<Constructable>();furniture._constructed=false;furniture.constructedAmount=1;furniture.SetIsInside(true);furniture.SetState(true,true);
+            var bin=habitat.GetComponentsInChildren<Constructable>().Single(c=>c.techType==TechType.SmallLocker).GetComponentInChildren<StorageContainer>(true);
+            fab.transform.position=bin.transform.position+Vector3.right;
+            KnownTech.Add(TechType.CopperWire,false,false);
+            var copper=CraftData.GetPrefabForTechTypeAsync(TechType.Copper,false);yield return copper;
+            for(int i=0;i<2;i++){
+                var item=CraftData.InstantiateFromPrefab(copper.GetResult(),TechType.Copper,true).GetComponent<Pickupable>();
+                item.Pickup(false);bin.container.AddItem(item);
+            }
+            while(!Has("guest-withdrew-wire"))yield return null;
+            if(Math.Abs(relay.GetPower()-85)>.1f)throw new Exception("Wrong charge before cut");
+            relay.RemoveInboundPower(source);Destroy(source.gameObject);Destroy(fab);
+            Signal("host-verified-craft");
+        }else{
+            while(!View().boxes.Any(b=>b.id==box && b.fabricator) || View().items.Count(i=>i.owner=="B"+box && i.kind=="Copper")!=2)yield return null;
+            var inputs=string.Join(":",View().items.Where(i=>i.owner=="B"+box && i.kind=="Copper").OrderBy(i=>i.id,StringComparer.Ordinal).Select(i=>i.id+"."+i.version).ToArray());
+            var request=AccessTools.Method(typeof(SharedStation),"Request");
+            request.Invoke(SharedStation.Active,new object[]{box,CargoStore.Id(View().world+"|"+box+"|CopperWire|"+inputs),0,"craft:CopperWire:"+inputs});
+            while(!View().items.Any(i=>i.owner=="B"+box && i.kind=="CopperWire"))yield return null;
+            var wire=View().items.Single(i=>i.owner=="B"+box && i.kind=="CopperWire");
+            request.Invoke(SharedStation.Active,new object[]{box,wire.id,wire.version,"take"});
+            while(Inventory.main.container.GetCount(TechType.CopperWire)!=1)yield return null;
+            Signal("guest-withdrew-wire");
+        }
+        while(!Has("host-verified-craft"))yield return null;
+    }
     IEnumerator BaseCrash(string phase){
         if(role=="host" && phase=="new"){
             Base b=null;yield return CreateHabitat(v=>b=v);
@@ -111,6 +148,14 @@ public partial class PairQA
                     if(Inventory.main.container.GetCount(ingredient.techType)!=expected)throw new Exception("Salvage duplicated after restart");
                 }
                 if(Quartz()!=1)throw new Exception("Quartz lost after dismantling");
+                while(Inventory.main.container.GetCount(TechType.CopperWire)<1)yield return null;
+                if(Inventory.main.container.GetCount(TechType.CopperWire)!=1)throw new Exception("Wire duplicated after rollback");
+            }else{
+                var source=Supply(habitat);
+                while(source.power>85.1f)yield return null;
+                yield return new WaitForSecondsRealtime(3);
+                if(Math.Abs(source.power-85)>.1f)throw new Exception("Power charge replayed more than once");
+                Signal("host-restored-energy-debit");
             }
             Signal(role+"-removal-persisted");yield break;
         }
@@ -176,6 +221,7 @@ public partial class PairQA
         var staleSave=new Texture2D(2,2);yield return SaveLoadManager.main.SaveToTemporaryStorageAsync(staleSave);
         Destroy(staleSave);yield return SaveLoadManager.main.SaveToDeepStorageAsync();Signal(role+"-saved-old-locker");
         while(!Has("host-saved-old-locker") || !Has("guest-saved-old-locker"))yield return null;
+        yield return CraftBeforeCut(habitat,box);
         if(role=="guest"){
             var locker=habitat.GetComponentsInChildren<Constructable>(true).Single(c=>c.techType==TechType.SmallLocker);
             Player.main.SetPosition(locker.transform.position+Vector3.up);

@@ -73,11 +73,11 @@ class Tests {
     using(var db=new CargoStore(craftRoot)){
         db.Move(item,"Quartz","-",box,0);db.Move(second,"Quartz","-",box,0);
         string ingredients=item+".1:"+second+".1";int energy=10;
-        Check(db.Recipe(order,box,"Glass",1,ingredients,()=>{energy-=5;return true;}),"recipe commits inputs and output");
+        Check(db.Recipe(order,box,"Glass",1,ingredients,()=>{energy-=5;return true;},box.Substring(1)),"recipe commits inputs and output");
         Check(!db.Recipe(order,box,"Glass",1,ingredients,()=>{energy-=5;return true;}) && energy==5,"replayed recipe charges once");
     }
     using(var db=new CargoStore(craftRoot)){
-        Check(db.Items.Count(i=>i.Owner==box && i.Kind=="Glass")==1 && db.Find(item).Owner=="C"+order &&
+        Check(db.PowerOrders.Single().Key==order && db.PowerOrders.Single().Value==box.Substring(1) && db.Items.Count(i=>i.Owner==box && i.Kind=="Glass")==1 && db.Find(item).Owner=="C"+order &&
             !db.Move(second,"Quartz",box,p2,1),"recipe survives rollback with both source IDs retired");
     }
     File.AppendAllText(Directory.GetFiles(root,"*.txn")[0],"damage");
