@@ -67,6 +67,12 @@ namespace BelowZeroDive
             storyFlags.Clear();
             if(m.locationGoalTracker && m.locationGoalTracker.goalData)AddFlags(m.locationGoalTracker.goalData.goals);
             if(m.biomeGoalTracker && m.biomeGoalTracker.goalData)AddFlags(m.biomeGoalTracker.goalData.goals);
+            if(m.compoundGoalTracker && m.compoundGoalTracker.goalData)AddFlags(m.compoundGoalTracker.goalData.goals);
+            if(m.orderedGoalTracker && m.orderedGoalTracker.goalData!=null)
+                foreach(var data in m.orderedGoalTracker.goalData)if(data)AddFlags(data.goals);
+            if(m.branchingGoalTracker && m.branchingGoalTracker.goalData && m.branchingGoalTracker.goalData.goals!=null)
+                foreach(var branch in m.branchingGoalTracker.goalData.goals)
+                    if(branch!=null)AddFlags(new[]{branch.triggerIfTrue,branch.triggerIfFalse});
             if(m.itemGoalTracker && m.itemGoalTracker.goalData)AddFlags(m.itemGoalTracker.goalData.goals);
         }
         internal static bool SharedStoryGoal(string goal){
@@ -112,17 +118,56 @@ namespace BelowZeroDive
             }
             finally{applying=false;}
         }
+        string scene=".",lastScene="",lastToken="";
+        float sceneUntil,sceneStarted,sceneScan;
+        bool playingPeerScene;
+        static string SceneKey(CinematicModeTriggerBase trigger){
+            var p=trigger.transform.position;
+            return CargoStore.Id(trigger.GetType().Name+"|"+trigger.name+"|"+trigger.storyGoal+"|"+
+                Mathf.RoundToInt(p.x*10)+","+Mathf.RoundToInt(p.y*10)+","+Mathf.RoundToInt(p.z*10));
+        }
+        internal void StartedScene(CinematicModeTriggerBase trigger){
+            if(playingPeerScene || world==null || !link.Visible || string.IsNullOrEmpty(trigger.storyGoal))return;
+            string key=SceneKey(trigger);
+            lastScene=key;sceneStarted=Time.realtimeSinceStartup;
+            scene=key+","+Guid.NewGuid().ToString("N");sceneUntil=sceneStarted+3;
+        }
+        static readonly System.Reflection.MethodInfo playScene=AccessTools.Method(typeof(CinematicModeTriggerBase),"StartCinematicMode");
+        void ReceiveScene(string value){
+            if(value=="." || !Player.main || Time.realtimeSinceStartup<sceneScan)return;
+            var f=value.Split(',');
+            if(f.Length!=2 || !CargoStore.Identifier(f[0]) || !CargoStore.Identifier(f[1]) || f[1]==lastToken)return;
+            if(lastScene==f[0] && Time.realtimeSinceStartup-sceneStarted<6){lastToken=f[1];return;}
+            var player=Player.main;
+            if(player.cinematicModeActive || player.GetMode()!=Player.Mode.Normal || player.GetPDA().isInUse)return;
+            var peer=new Vector3(link.Remote.X,link.Remote.Y,link.Remote.Z);
+            if((peer-player.transform.position).sqrMagnitude>144)return;
+            sceneScan=Time.realtimeSinceStartup+.3f;
+            foreach(var trigger in UnityEngine.Object.FindObjectsOfType<CinematicModeTriggerBase>()){
+                if(!trigger.isActiveAndEnabled || !trigger.cinematicController || string.IsNullOrEmpty(trigger.storyGoal) ||
+                    (trigger.transform.position-player.transform.position).sqrMagnitude>64 || SceneKey(trigger)!=f[0] ||
+                    !Story.StoryGoalManager.main.IsGoalComplete(trigger.storyGoal))continue;
+                playingPeerScene=true;
+                try{
+                    if((bool)playScene.Invoke(trigger,new object[]{player})){
+                        lastToken=f[1];lastScene=f[0];sceneStarted=Time.realtimeSinceStartup;
+                    }
+                }finally{playingPeerScene=false;}
+                return;
+            }
+        }
         internal string Out(){
             Bind(SharedStation.Active.WorldId);
             if(world==null)return ".";
             if(dirty && Time.realtimeSinceStartup>=nextWrite)Save();
             if(payload==null)payload=Encoding.ASCII.GetBytes(world+"|"+Values());
             string time=host && DayNightCycle.main?DayNightCycle.main.GetDayScalar().ToString("R",culture):".";
-            return time+"~"+stream.Request+"~"+stream.Serve(ack,()=>payload);
+            return time+"~"+stream.Request+"~"+stream.Serve(ack,()=>payload)+"~"+(Time.realtimeSinceStartup<sceneUntil?scene:".");
         }
         internal void In(string data){
             Bind(SharedStation.Active.WorldId);
-            var f=data.Split('~');if(world==null || f.Length!=3)return;
+            var f=data.Split('~');if(world==null || (f.Length!=3 && f.Length!=4))return;
+            if(f.Length==4)ReceiveScene(f[3]);
             float phase;
             if(!host && DayNightCycle.main && float.TryParse(f[0],NumberStyles.Float,culture,out phase) &&
                 phase>=0 && phase<=1 && Math.Abs(Mathf.DeltaAngle(DayNightCycle.main.GetDayScalar()*360,phase*360))>8)
@@ -141,6 +186,12 @@ namespace BelowZeroDive
         }
     }
 
+    [HarmonyPatch(typeof(CinematicModeTriggerBase),"StartCinematicMode")]
+    static class ExpeditionScene{
+        static void Postfix(CinematicModeTriggerBase __instance,bool __result){
+            if(__result && Expedition.Active!=null)Expedition.Active.StartedScene(__instance);
+        }
+    }
     [HarmonyPatch(typeof(Story.StoryGoalManager),"OnGoalComplete")]
     static class ExpeditionStory{
         static void Postfix(string __0,bool __result){

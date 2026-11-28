@@ -1,4 +1,4 @@
-﻿param([string]$GameDirectory,[switch]$CompileTests)
+param([string]$GameDirectory,[switch]$CompileTests)
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath $PSScriptRoot
 if(!$GameDirectory){
@@ -22,7 +22,7 @@ Expand-Archive -LiteralPath $zip -DestinationPath $payload -Force
 Copy-Item third_party/BepInEx-LICENSE.txt $payload -Force
 New-Item -ItemType Directory -Force "$payload/BepInEx/plugins"|Out-Null
 $core="$payload/BepInEx/core"
-$gameRefs=@('mscorlib','System','System.Core','netstandard','Assembly-CSharp','Assembly-CSharp-firstpass','UnityEngine','UnityEngine.CoreModule','UnityEngine.InputLegacyModule','UnityEngine.IMGUIModule','UnityEngine.JSONSerializeModule','UnityEngine.PhysicsModule','UnityEngine.AssetBundleModule','UnityEngine.AnimationModule','UnityEngine.UI','UnityEngine.UIModule','Unity.Timeline')|ForEach-Object {"/r:$managed/$_.dll"}
+$gameRefs=@('mscorlib','System','System.Core','netstandard','Assembly-CSharp','Assembly-CSharp-firstpass','UnityEngine','UnityEngine.CoreModule','UnityEngine.InputLegacyModule','UnityEngine.IMGUIModule','UnityEngine.JSONSerializeModule','UnityEngine.PhysicsModule','UnityEngine.AssetBundleModule','UnityEngine.AnimationModule','UnityEngine.UI','UnityEngine.UIModule','Unity.Timeline','UnityEngine.ScreenCaptureModule')|ForEach-Object {"/r:$managed/$_.dll"}
 $gameRefs+=@("/r:$core/BepInEx.dll","/r:$core/0Harmony.dll")
 function Compile([string[]]$Options){
     & $compiler /nologo /codepage:65001 @Options
@@ -39,15 +39,15 @@ $forms=@('/target:winexe','/r:System.IO.Compression.dll','/r:System.Windows.Form
 $launcher=Join-Path $buildRoot 'Launcher.exe'
 $shared=(Resolve-Path src/Launcher/Files.cs).Path
 Compile ($forms+@("/resource:$archive,payload","/out:$launcher",$shared,(Resolve-Path src/Launcher/Launcher.cs).Path))
-$setup=Join-Path (Resolve-Path artifacts) 'DiveLink-Setup-0.9.exe'
+$setup=Join-Path (Resolve-Path artifacts) 'DiveLink-Setup-0.10.exe'
 Compile ($forms+@("/resource:$launcher,launcher","/out:$setup",$shared,(Resolve-Path src/Launcher/Setup.cs).Path))
 if($CompileTests){
     Compile @('/target:library',"/out:$buildRoot/SilentAudio.dll","/r:$core/Mono.Cecil.dll",(Resolve-Path tests/SilentAudio.cs).Path)
     $gameRefs+=@("/r:$managed/FMODUnity.dll")
     Compile (@('/noconfig','/nostdlib','/target:library',"/out:$buildRoot/GameQA.dll","/r:$plugin")+$gameRefs+@((Resolve-Path tests/GameQA.cs).Path,(Resolve-Path tests/CatalogQA.cs).Path))
-    Compile (@('/noconfig','/nostdlib','/target:library',"/out:$buildRoot/PairQA.dll","/r:$plugin")+$gameRefs+@((Resolve-Path tests/PairQA.cs).Path,(Resolve-Path tests/RecoveryQA.cs).Path,(Resolve-Path tests/BaseCrashQA.cs).Path,(Resolve-Path tests/LinkNoise.cs).Path))
+    Compile (@('/noconfig','/nostdlib','/target:library',"/out:$buildRoot/PairQA.dll","/r:$plugin")+$gameRefs+@((Resolve-Path tests/PairQA.cs).Path,(Resolve-Path tests/RecoveryQA.cs).Path,(Resolve-Path tests/BaseCrashQA.cs).Path,(Resolve-Path tests/LinkNoise.cs).Path,(Resolve-Path tests/JourneyQA.cs).Path))
     Compile @("/out:$buildRoot/NetCheck.exe",(Resolve-Path src/DiveLink/DiveLink.cs).Path,(Resolve-Path tests/NetCheck.cs).Path)
-    $ledger=@('CargoStore','ItemData','SnapshotStream','GuestEscrow')|ForEach-Object {(Resolve-Path "src/DiveLink/$_.cs").Path}
+    $ledger=@('CargoStore','ItemData','SnapshotStream','GuestEscrow','HarvestLedger')|ForEach-Object {(Resolve-Path "src/DiveLink/$_.cs").Path}
     Compile (@("/out:$buildRoot/Tests.exe",(Resolve-Path tests/Tests.cs).Path)+$ledger)
 }
 Write-Host $setup

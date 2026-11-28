@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -14,7 +14,8 @@ namespace BelowZeroDive
 
     public sealed class DiveLink : IDisposable
     {
-        public const int Port = 28546;
+        static int port = 28546;
+        public static int Port {get{return port;}}
         const int PacketSize = 60;
         readonly Stopwatch clock = Stopwatch.StartNew();
         readonly bool host;

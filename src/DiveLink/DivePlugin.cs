@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Net;
 using System.Net.Sockets;
 using BepInEx;
@@ -6,10 +6,11 @@ using UnityEngine;
 
 namespace BelowZeroDive
 {
-    [BepInPlugin("local.belowzero.divelink", "Dive Link", "0.9.0")]
+    [BepInPlugin("local.belowzero.divelink", "Dive Link", "0.10.0")]
     public sealed class DivePlugin : BaseUnityPlugin
     {
         DiveLink link;
+        DiverBody body;
         bool menu, hosting, wasInWorld;
         float nextTick;
         string address = "127.0.0.1", code = "", error = "";
@@ -18,7 +19,7 @@ namespace BelowZeroDive
             string file=System.IO.Path.Combine(BepInEx.Paths.ConfigPath,"DiveLinkLaunch.txt");
             if(System.IO.File.Exists(file)){ launch=System.IO.File.ReadAllLines(file); System.IO.File.Delete(file); }
             Logger.LogInfo("Dive Link ready. Press F6 in a loaded world."); }
-        void LateUpdate(){if(Fleet.Active!=null)Fleet.Active.FollowFloor();}
+        void LateUpdate(){if(body!=null)body.Tick();if(Fleet.Active!=null)Fleet.Active.FollowFloor();}
         void Update()
         {
             bool inWorld = Player.main != null;
@@ -44,7 +45,7 @@ namespace BelowZeroDive
             catch (SocketException e) { error = e.Message; menu = true; }
         }
 
-        void StopLink() {Wildlife.Active=null;Expedition.Active=null;if(Construction.Active!=null){Construction.Active.Dispose();Construction.Active=null;}if(Fleet.Active!=null){Fleet.Active.Dispose();Fleet.Active=null;} if(SharedStation.Active!=null){SharedStation.Active.Dispose();SharedStation.Active=null;} Harvest.Active=null; if (link != null) link.Dispose(); link = null; }
+        void StopLink() {if(body!=null){body.Dispose();body=null;}Wildlife.Active=null;Expedition.Active=null;if(Construction.Active!=null){Construction.Active.Dispose();Construction.Active=null;}if(Fleet.Active!=null){Fleet.Active.Dispose();Fleet.Active=null;} if(SharedStation.Active!=null){SharedStation.Active.Dispose();SharedStation.Active=null;} Harvest.Active=null; if (link != null) link.Dispose(); link = null; }
         void OnDestroy() { StopLink(); }
         void OnGUI()
         {
@@ -62,7 +63,7 @@ namespace BelowZeroDive
             bool paused=IngameMenu.main!=null && IngameMenu.main.selected;
             if(!menu && !paused)return;
             GUILayout.BeginArea(new Rect(15, 60, 380, 295), GUI.skin.box);
-            GUILayout.Label("Dive Link 0.9");
+            GUILayout.Label("Dive Link 0.10");
             if (link == null)
             {
                 if (GUILayout.Button("Создать сессию")) StartLink(true);
@@ -121,9 +122,10 @@ namespace BelowZeroDive
                 SharedStation.Active=station;var fleet=new Fleet(host,link,this,slot);Fleet.Active=fleet;var builds=new Construction(host,this,link,slot);Construction.Active=builds;
                 var expedition=new Expedition(host,link,slot);Expedition.Active=expedition;
                 var wildlife=new Wildlife(host,link,this);Wildlife.Active=wildlife;
+                body=new DiverBody();
                 var harvestOut=link.Outgoing;var harvestIn=link.Incoming;
-                link.Outgoing=()=>harvestOut()+"#"+station.Outgoing()+"#"+station.FriendOut()+"#"+fleet.Out()+"#"+builds.Out()+"#"+expedition.Out()+"#"+wildlife.Frame();
-                link.Incoming=data=>{var f=data.Split('#');if(f.Length>=5 && f.Length<=7){harvestIn(f[0]);station.Incoming(f[1]);station.FriendIn(f[2]);fleet.In(f[3]);builds.In(f[4]);if(f.Length>=6)expedition.In(f[5]);if(f.Length==7)wildlife.Receive(f[6]);}};
+                link.Outgoing=()=>harvestOut()+"#"+station.Outgoing()+"#"+station.FriendOut()+"#"+fleet.Out()+"#"+builds.Out()+"#"+expedition.Out()+"#"+wildlife.Frame()+"#"+body.Pose(link.Remote);
+                link.Incoming=data=>{var f=data.Split('#');if(f.Length>=5 && f.Length<=8){harvestIn(f[0]);station.Incoming(f[1]);station.FriendIn(f[2]);fleet.In(f[3]);builds.In(f[4]);if(f.Length>=6)expedition.In(f[5]);if(f.Length>=7)wildlife.Receive(f[6]);if(f.Length==8)body.Read(f[7],link.Remote);}};
                 hosting = host;
                 error = "";
             }

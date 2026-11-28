@@ -7,12 +7,27 @@ namespace BelowZeroDive
 {
     public sealed partial class SharedStation
     {
-        // Material recipes whose native outputs have no additional equipment state.
-        static readonly TechType[] lockerRecipes={TechType.Glass,TechType.CopperWire,TechType.TitaniumIngot,TechType.WiringKit,TechType.PlasteelIngot,TechType.EnameledGlass};
+        static TechType[] lockerRecipes;
+        static void ReadRecipes(CraftNode node,List<TechType> found){
+            if(node.action==TreeAction.Craft && CargoStore.Plain(node.techType0.ToString()) &&
+                TechData.GetCraftAmount(node.techType0)>0 && TechData.GetCraftAmount(node.techType0)<=16){
+                var linked=TechData.GetLinkedItems(node.techType0);
+                if(linked==null || linked.Count==0)found.Add(node.techType0);
+            }
+            for(int i=0;i<node.childCount;i++)ReadRecipes((CraftNode)node[i],found);
+        }
+        static TechType[] Recipes(){
+            if(lockerRecipes!=null)return lockerRecipes;
+            var tree=CraftTree.GetTree(CraftTree.Type.Fabricator);
+            if(tree==null || tree.nodes==null)return new TechType[0];
+            var found=new List<TechType>();
+            ReadRecipes(tree.nodes,found);
+            return lockerRecipes=found.Distinct().ToArray();
+        }
         static string Ingredients(TechType recipe,IEnumerable<ItemView> available){
             var inputs=new List<string>();
             foreach(var cost in TechData.GetIngredients(recipe)){
-                var matches=available.Where(i=>i.kind==cost.techType.ToString()).OrderBy(i=>i.id,StringComparer.Ordinal).Take(cost.amount).ToArray();
+                var matches=available.Where(i=>ItemData.Type(i.kind)==cost.techType.ToString()).OrderBy(i=>i.id,StringComparer.Ordinal).Take(cost.amount).ToArray();
                 if(matches.Length!=cost.amount)return null;
                 inputs.AddRange(matches.Select(i=>i.id+"."+i.version));
             }
@@ -20,7 +35,7 @@ namespace BelowZeroDive
         }
         void DrawRecipes(string box){
             if(!view.boxes.Any(b=>b.id==box && b.fabricator))return;
-            foreach(var recipe in lockerRecipes){
+            foreach(var recipe in Recipes()){
                 if(!KnownTech.Contains(recipe))continue;
                 var inputs=Ingredients(recipe,view.items.Where(i=>i.owner==Box(box)));
                 if(inputs==null)continue;
@@ -58,7 +73,7 @@ namespace BelowZeroDive
         }
         bool CraftFromLocker(BoxView box,string order,string spec){
             var fields=spec.Split(new[]{':'},2);TechType recipe;StorageContainer bin;
-            if(fields.Length!=2||!Enum.TryParse(fields[0],out recipe)||Array.IndexOf(lockerRecipes,recipe)<0||
+            if(fields.Length!=2||!Enum.TryParse(fields[0],out recipe)||Array.IndexOf(Recipes(),recipe)<0||
                 !KnownTech.Contains(recipe)||!local.TryGetValue(box.id,out bin)||!bin ||
                 order!=CargoStore.Id(store.World+"|"+box.id+"|"+recipe+"|"+fields[1]))return false;
             var habitat=bin.GetComponentInParent<Base>();if(!Ready() || !habitat || !CanUseFabricator(habitat,bin))return false;

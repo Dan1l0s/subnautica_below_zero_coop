@@ -397,7 +397,7 @@ namespace BelowZeroDive
             if(world==null)return ".";
             if(host){
                 if(nextScan==0)return ".";
-                var pilot=list.Values.FirstOrDefault(v=>v.c is SeaTruckMotor && v.c && Occupied(v.c));
+                var pilot=list.Values.FirstOrDefault(v=>v.c && !IsModule(v.tech) && Occupied(v.c));
                 string motion=pilot==null?".":pilot.id+","+Pose(pilot.c.transform);
                 return catalog.Serve(remoteAck,()=>catalogBytes)+"~"+answer+"~"+motion+"~"+dockReply;
             }

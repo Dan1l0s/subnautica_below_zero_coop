@@ -21,6 +21,17 @@ namespace BelowZeroDive
         readonly List<Creature> nearby=new List<Creature>();
         float nextScan;
         int cursor;
+        readonly Dictionary<Creature,float> wounded=new Dictionary<Creature,float>();
+        readonly Dictionary<Creature,float> leases=new Dictionary<Creature,float>();
+        readonly Dictionary<Creature,float> piloted=new Dictionary<Creature,float>();
+        int reportCursor;
+        bool urgentTurn;
+        int urgentCursor;
+        internal void OnDamaged(LiveMixin health,float previous){
+            if(!host || !link.Visible || !health || health.health>=previous || !health.IsAlive())return;
+            var creature=health.GetComponent<Creature>();if(!creature)return;
+            wounded[creature]=Time.realtimeSinceStartup+12;
+        }
         readonly Queue<string> hits=new Queue<string>();
         readonly Queue<string> deaths=new Queue<string>();
         readonly HashSet<string> deadIds=new HashSet<string>();
@@ -53,7 +64,7 @@ namespace BelowZeroDive
         float lastHit=-10;
         internal bool LocalHit(LiveMixin health,float amount,DamageType kind,GameObject dealer){
             if(host || dealer!=Player.main.gameObject)return true;
-            var creature=health.GetComponent<Creature>();if(!creature || Simulate(creature))return true;
+            var creature=health.GetComponent<Creature>();if(!creature || !hostIds.ContainsKey(creature) || Simulate(creature) && !Granted(creature))return true;
             var knife=Inventory.main.GetHeldTool() as Knife;
             if(!knife || kind!=knife.damageType || Math.Abs(knife.damage-amount)>.01f)return true;
             string id;
@@ -75,13 +86,13 @@ namespace BelowZeroDive
             health.TakeDamage(knife.damage,c.transform.position,knife.damageType,null);
         }
         internal string Frame(){
-            if(!host)return hits.Count==0?".":hits.Peek();
+            if(!host)return (hits.Count==0?".":hits.Peek())+"~"+ReportPredator();
             string death=".";
             if(deaths.Count>0){deathCursor=(deathCursor+1)%deaths.Count;death=deaths.ElementAt(deathCursor);}
             return replied+"~"+Out()+"~"+death;
         }
         internal void Receive(string frame){
-            if(host){ReceiveHit(frame);return;}
+            if(host){var message=frame.Split('~');ReceiveHit(message[0]);if(message.Length==2)ReadPredator(message[1]);return;}
             var parts=frame.Split('~');if(parts.Length!=3)return;
             if(hits.Count>0 && hits.Peek().StartsWith(parts[0]+",",StringComparison.Ordinal))hits.Dequeue();
             In(parts[1]);ApplyDeath(parts[2]);
@@ -93,12 +104,12 @@ namespace BelowZeroDive
         }
         internal void Observe(Creature c,bool enabled){
             if(enabled)loaded.Add(c);
-            else{loaded.Remove(c);Forget(c);}
+            else{loaded.Remove(c);wounded.Remove(c);leases.Remove(c);piloted.Remove(c);Forget(c);}
         }
         void Forget(Creature c){
             string id;
             if(hostIds.TryGetValue(c,out id)){hostIds.Remove(c);encounters.Remove(id);}
-            samples.Remove(c);
+            samples.Remove(c);leases.Remove(c);piloted.Remove(c);
         }
         static bool Free(Creature c){
             if(!c || !c.isActiveAndEnabled || c.GetComponentInParent<SubRoot>() || c.GetComponentInParent<SeaTruckSegment>() ||
@@ -140,39 +151,81 @@ namespace BelowZeroDive
             nextCleanup=Time.realtimeSinceStartup+1;
             foreach(var c in hostIds.Keys.Where(c=>!c || !samples.ContainsKey(c) || Time.realtimeSinceStartup-samples[c]>6).ToArray())Forget(c);
         }
+        bool Granted(Creature c){
+            float until;return c && leases.TryGetValue(c,out until) && until>Time.realtimeSinceStartup;
+        }
         internal bool Simulate(Creature c){
-            float last;
-            return host || !link.Visible || !samples.TryGetValue(c,out last) || Time.realtimeSinceStartup-last>2;
+            if(!link.Visible)return true;
+            float t;
+            if(host)return !Granted(c) || !piloted.TryGetValue(c,out t) || t<Time.realtimeSinceStartup;
+            return Granted(c) || !samples.TryGetValue(c,out t) || Time.realtimeSinceStartup-t>2;
+        }
+        string ReportPredator(){
+            if(leases.Count==0 || !link.Visible)return ".";
+            reportCursor=(reportCursor+1)%leases.Count;
+            var creature=leases.ElementAt(reportCursor).Key;string id;
+            if(!Granted(creature) || !hostIds.TryGetValue(creature,out id))return ".";
+            return id+","+Pose(creature.transform);
+        }
+        static string Pose(Transform tr){
+            var p=tr.position;var q=tr.rotation;
+            return string.Join(",",new[]{p.x,p.y,p.z,q.x,q.y,q.z,q.w}.Select(n=>n.ToString("R",culture)).ToArray());
+        }
+        void ReadPredator(string report){
+            if(report==".")return;
+            var f=report.Split(',');Guid id;UniqueIdentifier uid;
+            if(f.Length!=8 || !Guid.TryParseExact(f[0],"D",out id) || !UniqueIdentifier.TryGetIdentifier(f[0],out uid) || !uid)return;
+            var c=uid.GetComponent<Creature>();if(!Granted(c))return;
+            var n=new float[7];
+            for(int i=0;i<n.Length;i++)if(!float.TryParse(f[i+1],NumberStyles.Float,culture,out n[i]) || !(Math.Abs(n[i])<100000))return;
+            var point=new Vector3(n[0],n[1],n[2]);var q=new Quaternion(n[3],n[4],n[5],n[6]);
+            var guest=new Vector3(link.Remote.X,link.Remote.Y,link.Remote.Z);
+            if((point-guest).sqrMagnitude>2500 || (point-c.transform.position).sqrMagnitude>400 || Math.Abs(Quaternion.Dot(q,q)-1)>.03f)return;
+            c.transform.SetPositionAndRotation(point,q);piloted[c]=Time.realtimeSinceStartup+1.5f;
         }
         internal string Out(){
             if(!host||!link.Visible || SharedStation.Active.WorldId==null)return ".";
             Vector3 peer=new Vector3(link.Remote.X,link.Remote.Y,link.Remote.Z);
             if(Time.realtimeSinceStartup>=nextScan){
                 nextScan=Time.realtimeSinceStartup+1;
+                foreach(var animal in wounded.Keys.Where(c=>!c || wounded[c]<Time.realtimeSinceStartup).ToArray())wounded.Remove(animal);
                 nearby.Clear();
                 nearby.AddRange(loaded.Where(c=>c && (c.transform.position-peer).sqrMagnitude<6400 && Free(c))
                     .OrderBy(c=>(c.transform.position-peer).sqrMagnitude).Take(10));
             }
-            if(nearby.Count==0)return ".";
-            cursor=(cursor+1)%nearby.Count;var creature=nearby[cursor];if(!creature)return ".";
+            urgentTurn=!urgentTurn;
+            Creature creature=null;
+            if(urgentTurn && wounded.Count>0){
+                urgentCursor=(urgentCursor+1)%wounded.Count;
+                var target=wounded.ElementAt(urgentCursor).Key;
+                if(target && (target.transform.position-peer).sqrMagnitude<8100)creature=target;
+            }
+            if(!creature && nearby.Count>0){cursor=(cursor+1)%nearby.Count;creature=nearby[cursor];}
+            if(!creature)return ".";
             var uid=creature.GetComponent<PrefabIdentifier>();var health=creature.GetComponent<LiveMixin>();
             Guid id;if(!uid || !health || !Guid.TryParse(uid.Id,out id) || health.health<=0)return ".";
-            var t=creature.transform;var p=t.position;var q=t.rotation;
-            return string.Join(",",new[]{SharedStation.Active.WorldId,id.ToString("D"),uid.ClassId,
-                p.x.ToString("R",culture),p.y.ToString("R",culture),p.z.ToString("R",culture),
-                q.x.ToString("R",culture),q.y.ToString("R",culture),q.z.ToString("R",culture),q.w.ToString("R",culture),health.health.ToString("R",culture)});
+            var t=creature.transform;
+            float guestDistance=Vector3.Distance(t.position,peer);
+            bool delegateAI=guestDistance<30 && Player.main && Vector3.Distance(t.position,Player.main.transform.position)>guestDistance+8 &&
+                creature.GetComponentInChildren<MeleeAttack>() && health.IsAlive();
+            if(delegateAI)leases[creature]=Time.realtimeSinceStartup+2.5f;
+            else leases.Remove(creature);
+            return SharedStation.Active.WorldId+","+id.ToString("D")+","+uid.ClassId+","+Pose(t)+","+
+                health.health.ToString("R",culture)+","+(delegateAI?"1":"0");
         }
         internal void In(string data){
             if(host)return;Cleanup();if(data==".")return;
             var f=data.Split(',');Guid id;
-            if(f.Length!=11 || f[0]!=SharedStation.Active.WorldId || !Guid.TryParseExact(f[1],"D",out id))return;
+            if((f.Length!=11 && f.Length!=12) || f[0]!=SharedStation.Active.WorldId || !Guid.TryParseExact(f[1],"D",out id))return;
             var v=new float[8];
             for(int i=0;i<v.Length;i++)if(!float.TryParse(f[i+3],NumberStyles.Float,culture,out v[i])||!(Math.Abs(v[i])<100000))return;
             var pos=new Vector3(v[0],v[1],v[2]);var rot=new Quaternion(v[3],v[4],v[5],v[6]);
             if((Player.main.transform.position-pos).sqrMagnitude>10000 || Math.Abs(Quaternion.Dot(rot,rot)-1)>.03f || v[7]<=0)return;
             var creature=Resolve(f[1],f[2],pos);if(!creature)return;
             var health=creature.GetComponent<LiveMixin>();if(!health || !health.IsAlive() || v[7]>health.maxHealth)return;
-            creature.transform.SetPositionAndRotation(pos,rot);
+            bool localAI=f.Length==12 && f[11]=="1" && (pos-Player.main.transform.position).sqrMagnitude<2500;
+            if(!localAI || !Granted(creature))creature.transform.SetPositionAndRotation(pos,rot);
+            if(localAI)leases[creature]=Time.realtimeSinceStartup+2.5f;else leases.Remove(creature);
             health.health=v[7];samples[creature]=Time.realtimeSinceStartup;
         }
     }
@@ -182,7 +235,9 @@ namespace BelowZeroDive
     }
     [HarmonyPatch(typeof(LiveMixin),"TakeDamage")]
     static class SharedCreatureHit{
-        static bool Prefix(LiveMixin __instance,float __0,DamageType __2,GameObject __3){
+        static void Postfix(LiveMixin __instance,float __state){if(Wildlife.Active!=null)Wildlife.Active.OnDamaged(__instance,__state);}
+        static bool Prefix(LiveMixin __instance,float __0,DamageType __2,GameObject __3,out float __state){
+            __state=__instance.health;
             return Wildlife.Active==null || !Player.main || Wildlife.Active.LocalHit(__instance,__0,__2,__3);
         }
     }
