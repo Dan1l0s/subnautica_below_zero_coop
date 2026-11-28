@@ -234,11 +234,11 @@ public partial class PairQA {
         Signal(role+"-alan-onboard");
         Signal(role+"-pass");
     }
-    static string sharkId;
+    static Creature trackedShark;
     static float biteBefore,biteAfter;
     static void BeforeBite(MeleeAttack __instance,Collider __0,out float __state){
         __state=-1;
-        if(Player.main && __instance.creature && __instance.creature.GetComponent<PrefabIdentifier>().Id==sharkId &&
+        if(Player.main && __instance.creature && __instance.creature==trackedShark &&
             __instance.GetTarget(__0)==Player.main.gameObject)__state=Player.main.liveMixin.health;
     }
     static void AfterBite(float __state){
@@ -256,14 +256,22 @@ public partial class PairQA {
         var asset=CraftData.GetPrefabForTechTypeAsync(TechType.BruteShark,false);yield return asset;
         if(role=="host")File.WriteAllText(Path.Combine(signals,"predator-id"),Guid.NewGuid().ToString("D"));
         while(!Has("predator-id"))yield return null;
-        sharkId=File.ReadAllText(Path.Combine(signals,"predator-id"));
+        string sharkId=File.ReadAllText(Path.Combine(signals,"predator-id"));
         var biteHook=new Harmony("local.divelink.qa.bite");
         biteHook.Patch(AccessTools.Method(typeof(MeleeAttack),"OnTouch"),prefix:new HarmonyMethod(typeof(PairQA),"BeforeBite"),postfix:new HarmonyMethod(typeof(PairQA),"AfterBite"));
-        var go=Instantiate(asset.GetResult(),point+Vector3.forward*7,Quaternion.LookRotation(Vector3.back));
-        go.GetComponent<PrefabIdentifier>().Id=File.ReadAllText(Path.Combine(signals,"predator-id"));
-        var creature=go.GetComponent<Creature>();
         var wildlife=typeof(Fleet).Assembly.GetType("BelowZeroDive.Wildlife");
         var active=AccessTools.Field(wildlife,"Active").GetValue(null);
+        GameObject go;
+        if(role=="host"){
+            go=Instantiate(asset.GetResult(),point+Vector3.forward*7,Quaternion.LookRotation(Vector3.back));
+            go.GetComponent<PrefabIdentifier>().Id=sharkId;
+            trackedShark=go.GetComponent<Creature>();
+        }else{
+            var encounters=(System.Collections.Generic.Dictionary<string,Creature>)AccessTools.Field(wildlife,"encounters").GetValue(active);
+            yield return AwaitLoot(()=>encounters.TryGetValue(sharkId,out trackedShark) && trackedShark,"guest replica of host predator",30);
+            go=trackedShark.gameObject;
+        }
+        var creature=trackedShark;
         var granted=AccessTools.Method(wildlife,"Granted");
         var simulate=AccessTools.Method(wildlife,"Simulate");
         float end=Time.realtimeSinceStartup+25;

@@ -254,11 +254,19 @@ public partial class PairQA
         if(phase=="reload"){
             Signal(role+"-salt-loaded");
             while(!Has("host-salt-loaded") || !Has("guest-salt-loaded"))yield return null;
+            // The other client can finish loading much later. Approach the actual
+            // pickup again after both are ready and let the peer receive that position.
+            ReturnToWater(saltObj.transform.position+Vector3.up);
+            Signal(role+"-approached-salt");
+            yield return AwaitLoot(()=>Has("guest-approached-salt") && Has("host-approached-salt"),"both divers approached salt",60);
+            yield return new WaitForSecondsRealtime(2);
             if(role=="guest"){
+                if(!saltObj.activeInHierarchy || Vector3.Distance(Player.main.transform.position,saltObj.transform.position)>3)
+                    throw new Exception("Salt not within reach after reload: visible="+saltObj.activeInHierarchy+" diver="+Player.main.transform.position+" salt="+saltObj.transform.position);
                 salt.OnHandClick(Player.main.GetComponent<GUIHand>());
-                while(Inventory.main.container.GetCount(TechType.Salt)!=1)yield return null;
+                yield return AwaitLoot(()=>Inventory.main.container.GetCount(TechType.Salt)==1,"shared salt in native backpack after reload",20);
                 Signal("guest-salt-in-native-backpack");
-            }else while(!Has("guest-salt-in-native-backpack"))yield return null;
+            }else yield return AwaitLoot(()=>Has("guest-salt-in-native-backpack"),"guest picked up salt after reload",40);
         }else{
             if(role=="guest")while(Inventory.main.container.GetCount(TechType.Salt)<1)yield return null;
             while(saltObj.activeSelf)yield return null;

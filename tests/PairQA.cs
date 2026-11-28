@@ -251,6 +251,32 @@ public partial class PairQA:BaseUnityPlugin
         Signal(role+"-repaired-hull");
         while(!Has("guest-repaired-hull")||!Has("host-repaired-hull"))yield return null;
     }
+    IEnumerator CheckSharedDrillArm(Exosuit suit){
+        yield return AwaitLoot(()=>suit && suit.modules!=null,"suit equipment on "+role);
+        var slots=new List<string>();
+        suit.modules.GetSlots(EquipmentType.ExosuitArm,slots);
+        string slot=slots.OrderBy(id=>id,StringComparer.Ordinal).First();
+        var drill=TechType.ExosuitDrillArmModule;
+        if(suit.modules.GetItemInSlot(slot)!=null)throw new Exception("Expected empty arm slot "+slot);
+        Signal(role+"-arm-slot-empty");
+        yield return AwaitLoot(()=>Has("host-arm-slot-empty") && Has("guest-arm-slot-empty"),"matching empty suits",60);
+        if(role=="host"){
+            var request=CraftData.GetPrefabForTechTypeAsync(drill,false);yield return request;
+            var item=CraftData.InstantiateFromPrefab(request.GetResult(),drill,true).GetComponent<Pickupable>();
+            item.Pickup(false);
+            if(!suit.modules.AddItem(slot,new InventoryItem(item),false))throw new Exception("Native equipment rejected drill");
+            Signal("host-installed-drill");
+        }
+        yield return AwaitLoot(()=>Has("host-installed-drill"),"host installed drill",60);
+        float until=Time.realtimeSinceStartup+12;
+        while(Time.realtimeSinceStartup<until)yield return null;
+        var observed=suit.modules.GetItemInSlot(slot);
+        string kind=observed==null?"empty":observed.item.GetTechType().ToString();
+        File.WriteAllText(Path.Combine(signals,role+"-drill-observation"),slot+"="+kind);
+        yield return AwaitLoot(()=>Has("host-drill-observation") && Has("guest-drill-observation"),"two equipment observations");
+        if(kind!=drill.ToString())throw new Exception("Missing shared drill on "+role+": "+slot+"="+kind);
+        Signal(role+"-pass");
+    }
     IEnumerator OtherVehicles(){
         yield return EquipDiveTank();
         foreach(var tech in new[]{TechType.Exosuit,TechType.Hoverbike}){
@@ -270,6 +296,9 @@ public partial class PairQA:BaseUnityPlugin
                 UniqueIdentifier uid;
                 while(!UniqueIdentifier.TryGetIdentifier(mirror,out uid) || !uid)yield return null;
                 craft=tech==TechType.Exosuit?(Component)uid.GetComponentInChildren<Exosuit>():uid.GetComponentInChildren<Hoverbike>();
+            }
+            if(tech==TechType.Exosuit && Environment.GetEnvironmentVariable("DIVELINK_QA_DRILL_SLOT")=="1"){
+                yield return CheckSharedDrillArm((Exosuit)craft);yield break;
             }
             if(tech==TechType.Exosuit)yield return WeldSuit(craft);
             Player.main.ExitCurrentInterior();

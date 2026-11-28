@@ -194,8 +194,9 @@ public partial class PairQA {
             Signal(role+"-saw-extension");
             yield return AwaitLoot(()=>Has("host-saw-extension") && Has("guest-saw-extension"),"both see extension",75);
         }
+        string dismantler=Environment.GetEnvironmentVariable("DIVELINK_QA_GUEST_DISMANTLE")=="1"?"guest":"host";
         for(int remaining=extend?2:1;remaining>0;remaining--){
-            if(role=="host"){
+            if(role==dismantler){
                 original.GetComponentsInChildren<BaseDeconstructable>().First().Deconstruct();
                 yield return null;
                 var shell=FindObjectsOfType<ConstructableBase>().First(c=>c.techType==TechType.BaseCorridorI);
