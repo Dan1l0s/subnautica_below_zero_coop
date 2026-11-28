@@ -109,6 +109,74 @@ public partial class PairQA {
         yield return FishMotionTrip();
         Signal(role+"-pass");
     }
+    IEnumerator SchoolTrip(){
+        yield return AwaitLoot(()=>Has("host-ready") && Has("guest-ready"),"two players",120);
+        yield return EquipDiveTank();
+        var center=site+Vector3.up;
+        ReturnToWater(center+Vector3.back*2);
+        var asset=CraftData.GetPrefabForTechTypeAsync(TechType.ArcticPeeper,false);yield return asset;
+        var school=new Dictionary<string,Creature>();
+        for(int i=0;i<20;i++){
+            var pos=center+new Vector3((i%5-2)*.55f,(i/5-1.5f)*.45f,1);
+            var c=Instantiate(asset.GetResult(),pos,Quaternion.identity).GetComponent<Creature>();
+            var uid=c.GetComponent<PrefabIdentifier>();
+            uid.Id=Guid.NewGuid().ToString("D");school.Add(uid.Id,c);
+        }
+        var type=AccessTools.TypeByName("BelowZeroDive.Wildlife");
+        var live=AccessTools.Field(type,"Active").GetValue(null);
+        var matches=(Dictionary<string,Creature>)AccessTools.Field(type,"encounters").GetValue(live);
+        Signal(role+"-school");
+        yield return AwaitLoot(()=>Has("guest-school") && Has("host-school"),"dense school");
+        var trace=new List<string>();
+        float until=Time.realtimeSinceStartup+17;
+        while(Time.realtimeSinceStartup<until){
+            long ticks=DateTime.UtcNow.Ticks;
+            foreach(var pair in role=="host"?school:matches){
+                if(!pair.Value)continue;
+                var v=pair.Value.transform.position;
+                trace.Add(string.Format(System.Globalization.CultureInfo.InvariantCulture,"{0},{1},{2:F3},{3:F3},{4:F3}",ticks,pair.Key,v.x,v.y,v.z));
+            }
+            yield return new WaitForSecondsRealtime(.06f);
+        }
+        File.WriteAllLines(Path.Combine(signals,role+"-school.csv"),trace.ToArray());
+        if(role=="host"){
+            var chosen=school.Values.OrderBy(c=>(c.transform.position-Player.main.transform.position).sqrMagnitude).First();
+            MainCameraControl.main.LookAt(chosen.transform.position);
+            yield return null;
+            var screen=Camera.main.WorldToViewportPoint(chosen.transform.position);
+            if(screen.z<0 || Mathf.Abs(screen.x-.5f)>.45f || Mathf.Abs(screen.y-.5f)>.45f)throw new Exception("Host target outside viewport "+screen);
+            File.WriteAllText(Path.Combine(signals,"school-target"),chosen.GetComponent<PrefabIdentifier>().Id);
+        }
+        yield return AwaitLoot(()=>Has("school-target"),"host chose fish");
+        var id=File.ReadAllText(Path.Combine(signals,"school-target"));
+        Creature target;
+        var map=role=="host"?school:matches;
+        if(!map.TryGetValue(id,out target) || !target)throw new Exception("Missing chosen fish identity");
+        int before=Inventory.main.container.GetCount(TechType.ArcticPeeper);
+        if(role=="guest"){
+            var pickup=target.GetComponent<Pickupable>();
+            float limit=Time.realtimeSinceStartup+12;bool clicked=false;
+            while(target && target.isActiveAndEnabled && Time.realtimeSinceStartup<limit){
+                var eye=Camera.main.transform.position;
+                if(Vector3.Distance(eye,target.transform.position)>2)
+                    Player.main.SetPosition(target.transform.position-Vector3.forward*1.4f);
+                MainCameraControl.main.LookAt(target.transform.position);
+                yield return null;
+                var hand=Player.main.GetComponent<GUIHand>();
+                var aimed=hand.GetActiveTarget();
+                if(aimed && aimed.GetComponentInParent<Creature>()==target){
+                    pickup.OnHandClick(hand);clicked=true;
+                }
+            }
+            if(!clicked)throw new Exception("Guest could not target host fish with camera ray");
+            yield return AwaitLoot(()=>Inventory.main.container.GetCount(TechType.ArcticPeeper)==before+1,"one catch in backpack");
+        }
+        yield return AwaitLoot(()=>!target || !target.isActiveAndEnabled,"original fish removed");
+        if(role=="host" && (school.Values.Count(c=>c && c.isActiveAndEnabled)!=19 || Inventory.main.container.GetCount(TechType.ArcticPeeper)!=before))
+            throw new Exception("Catch affected another fish or host inventory");
+        Signal(role+"-school-done");yield return AwaitLoot(()=>Has("host-school-done") && Has("guest-school-done"),"both verified catch");
+        Signal(role+"-pass");
+    }
     IEnumerator FishMotionTrip(){
         var asset=CraftData.GetPrefabForTechTypeAsync(TechType.ArcticPeeper,false);yield return asset;
         var center=site+Vector3.up;

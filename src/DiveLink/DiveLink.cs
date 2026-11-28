@@ -16,7 +16,7 @@ namespace BelowZeroDive
     {
         static int port = 28546;
         public static int Port {get{return port;}}
-        const byte ProtocolVersion = 7;
+        const byte ProtocolVersion = 8;
         public bool LocalAlive=true;
         public bool RemoteAlive {get;private set;}
         const int PacketSize = 62;
@@ -78,7 +78,10 @@ namespace BelowZeroDive
             return new DiveLink(false, secret, new IPEndPoint(ip, Port));
         }
 
-        public void Tick(Position local)
+        long nextWildlife;
+        internal Func<System.Collections.Generic.IEnumerable<string>> WildlifeOut;
+        internal Action<string> WildlifeIn;
+        public void Tick(Position local,bool send=true)
         {
             Local=local;
             if(Denied!=null)return;
@@ -104,6 +107,11 @@ namespace BelowZeroDive
                 for (int n = 0; n < key.Length; n++) valid &= p[n + 4] == key[n];
                 if(!valid)continue;
                 if(!host && (p[3]==2 || p[3]==3)){Denied=p[3]==3?"Хост заблокировал доступ.":"Хост завершил ваше подключение.";lastSeen=-1;return;}
+                if(p[3]==4){
+                    if(!host && Visible && WildlifeIn!=null && PeerProfile==System.Text.Encoding.ASCII.GetString(p,28,32))
+                        WildlifeIn(System.Text.Encoding.ASCII.GetString(p,PacketSize,p.Length-PacketSize));
+                    continue;
+                }
                 if((p[3] & 127)!=(host?0:1))continue;
                 string profile=System.Text.Encoding.ASCII.GetString(p,28,32);Guid parsed;
                 if(!Guid.TryParseExact(profile,"N",out parsed)||(host && Admitted!=null && !Admitted(profile)))continue;
@@ -127,10 +135,9 @@ namespace BelowZeroDive
                     if(Incoming!=null)Incoming(content);
                 }
             }
-            if (peer == null) return;
-            byte[] extension = System.Text.Encoding.ASCII.GetBytes(Outgoing == null ? string.Empty : Outgoing());
-            if(extension.Length>MaxPayload)extension=new byte[0];
-            int partsToSend=Math.Max(1,(extension.Length+ChunkSize-1)/ChunkSize);
+            if(peer==null)return;
+            bool sendWildlife=host && Visible && WildlifeOut!=null && clock.ElapsedMilliseconds>=nextWildlife;
+            if(!send && !sendWildlife)return;
             byte[] header=new byte[PacketSize];
             header[0]=66;header[1]=90;header[2]=ProtocolVersion;header[3]=(byte)((host?1:0) | (LocalAlive?0:128));
             key.CopyTo(header,4);
@@ -139,14 +146,37 @@ namespace BelowZeroDive
             BitConverter.GetBytes(local.Y).CopyTo(header,20);
             BitConverter.GetBytes(local.Z).CopyTo(header,24);
             System.Text.Encoding.ASCII.GetBytes(Profile).CopyTo(header,28);
-            header[61]=(byte)partsToSend;
-            for(int i=0;i<partsToSend;i++){
-                int offset=i*ChunkSize,length=Math.Min(ChunkSize,extension.Length-offset);
-                var packet=new byte[PacketSize+length];
-                header.CopyTo(packet,0);packet[60]=(byte)i;
-                Buffer.BlockCopy(extension,offset,packet,PacketSize,length);
-                socket.Send(packet,packet.Length,peer);
+            if(send){
+                byte[] extension = System.Text.Encoding.ASCII.GetBytes(Outgoing == null ? string.Empty : Outgoing());
+                if(extension.Length>MaxPayload)extension=new byte[0];
+                int partsToSend=Math.Max(1,(extension.Length+ChunkSize-1)/ChunkSize);
+                header[61]=(byte)partsToSend;
+                for(int i=0;i<partsToSend;i++){
+                    int offset=i*ChunkSize,length=Math.Min(ChunkSize,extension.Length-offset);
+                    var packet=new byte[PacketSize+length];
+                    header.CopyTo(packet,0);packet[60]=(byte)i;
+                    Buffer.BlockCopy(extension,offset,packet,PacketSize,length);
+                    socket.Send(packet,packet.Length,peer);
+                }
             }
+            if(sendWildlife){
+                nextWildlife=clock.ElapsedMilliseconds+50;
+                header[3]=4;
+                var batch=new System.Text.StringBuilder();
+                foreach(var record in WildlifeOut()){
+                    if(record.Length==0 || record.Length>ChunkSize)continue;
+                    if(batch.Length+1+record.Length>ChunkSize){SendWildlife(header,batch.ToString());batch.Length=0;}
+                    if(batch.Length>0)batch.Append('|');
+                    batch.Append(record);
+                }
+                if(batch.Length>0)SendWildlife(header,batch.ToString());
+            }
+        }
+        void SendWildlife(byte[] header,string records){
+            var packet=new byte[PacketSize+records.Length];
+            header.CopyTo(packet,0);
+            System.Text.Encoding.ASCII.GetBytes(records,0,records.Length,packet,PacketSize);
+            socket.Send(packet,packet.Length,peer);
         }
 
         public void Dispose() { socket.Close(); }

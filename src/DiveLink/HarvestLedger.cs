@@ -50,6 +50,7 @@ namespace BelowZeroDive
         public static bool ValidKey(string s)
         {
             string[] f = s.Split(':'); int n;
+            if(f.Length==2 && f[0].StartsWith("Fish.",StringComparison.Ordinal)){Guid id;return ItemData.Fish(f[0].Substring(5)) && Guid.TryParseExact(f[1],"D",out id);}
             if (f.Length != 4 || !minerals.Contains(MineralName(f[0]))) return false;
             for(int i=1;i<4;i++) if (!int.TryParse(f[i], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out n) || Math.Abs((long)n)>1000000) return false;
             return true;

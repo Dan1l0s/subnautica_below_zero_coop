@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace BelowZeroDive
 {
-    [BepInPlugin("local.belowzero.divelink", "Dive Link", "0.16.0")]
+    [BepInPlugin("local.belowzero.divelink", "Dive Link", "0.17.0")]
     public sealed partial class DivePlugin : BaseUnityPlugin
     {
         DiveLink link;
@@ -53,11 +53,12 @@ namespace BelowZeroDive
             if(inWorld && SharedStation.Active!=null){SharedStation.Active.Update();if(Construction.Active!=null)Construction.Active.Tick(SharedStation.Active.WorldId);if(Fleet.Active!=null)Fleet.Active.Update(SharedStation.Active.WorldId);}
             if(link!=null && link.Denied!=null){error=link.Denied;StopLink();menu=true;}
             if (inWorld && Input.GetKeyDown(KeyCode.F6)) menu = !menu;
-            if (!inWorld || link == null || Time.realtimeSinceStartup < nextTick) return;
-            nextTick = Time.realtimeSinceStartup + 0.1f;
+            if (!inWorld || link == null) return;
+            bool send=Time.realtimeSinceStartup>=nextTick;
+            if(send)nextTick=Time.realtimeSinceStartup+.1f;
             Vector3 v = Player.main.transform.position;
             link.LocalAlive=Player.main.IsAlive();
-            try { link.Tick(new Position(v.x, v.y, v.z)); }
+            try { link.Tick(new Position(v.x, v.y, v.z),send); }
             catch (SocketException e) { error = e.Message; menu = true; }
         }
 
@@ -80,7 +81,7 @@ namespace BelowZeroDive
             bool paused=IngameMenu.main!=null && IngameMenu.main.selected;
             if(!menu && !paused)return;
             GUILayout.BeginArea(new Rect(15, 60, 380, 295), GUI.skin.box);
-            GUILayout.Label("Dive Link 0.16");
+            GUILayout.Label("Dive Link 0.17");
             if (link == null)
             {
                 if (GUILayout.Button("Создать сессию")) StartLink(true);

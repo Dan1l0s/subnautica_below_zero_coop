@@ -20,7 +20,7 @@ namespace BelowZeroDive
         float nextCleanup;
         readonly List<Creature> nearby=new List<Creature>();
         float nextScan;
-        int cursor;
+        int farCursor;
         readonly Dictionary<Creature,float> wounded=new Dictionary<Creature,float>();
         readonly Dictionary<Creature,float> leases=new Dictionary<Creature,float>();
         readonly Dictionary<Creature,float> piloted=new Dictionary<Creature,float>();
@@ -89,7 +89,7 @@ namespace BelowZeroDive
             if(!host)return (hits.Count==0?".":hits.Peek())+"~"+ReportPredator()+"~"+Worm.Send();
             string death=".";
             if(deaths.Count>0){deathCursor=(deathCursor+1)%deaths.Count;death=deaths.ElementAt(deathCursor);}
-            return replied+"~"+Out()+"~"+death+"~"+Worm.Send();
+            return replied+"~.~"+death+"~"+Worm.Send();
         }
         internal void Receive(string frame){
             if(host){var message=frame.Split('~');ReceiveHit(message[0]);if(message.Length>=2)ReadPredator(message[1]);if(message.Length==3)Worm.Receive(message[2]);return;}
@@ -99,6 +99,7 @@ namespace BelowZeroDive
         }
         static readonly CultureInfo culture=CultureInfo.InvariantCulture;
         internal Wildlife(bool host,DiveLink link,MonoBehaviour runner){this.host=host;this.link=link;Worm=new WormView(link);
+            if(host)link.WildlifeOut=Out;else link.WildlifeIn=In;
             if(host)runner.StartCoroutine(LoadKnives());
             foreach(var c in UnityEngine.Object.FindObjectsOfType<Creature>())Observe(c,true);
         }
@@ -116,6 +117,27 @@ namespace BelowZeroDive
                 c.GetComponentInParent<WaterPark>() || c.GetComponentInParent<Player>())return false;
             var pickup=c.GetComponent<Pickupable>();
             return !pickup || (!pickup.attached && (!Inventory.main || !Inventory.main.container.Contains(pickup)));
+        }
+        internal string CatchKey(Pickupable p){
+            if(!p || !ItemData.Fish(p.GetTechType().ToString()))return null;
+            var c=p.GetComponent<Creature>();
+            if(!Free(c))return null;
+            var uid=c.GetComponent<PrefabIdentifier>();string id;
+            if(host)id=uid?uid.Id:null;
+            else if(!hostIds.TryGetValue(c,out id))return null;
+            Guid guid;
+            return Guid.TryParseExact(id,"D",out guid)?"Fish."+p.GetTechType()+":"+id:null;
+        }
+        internal Pickupable CatchTarget(string key){
+            string id=key.Split(':')[1];Creature c;
+            if(host){
+                UniqueIdentifier uid;
+                if(!UniqueIdentifier.TryGetIdentifier(id,out uid) || !uid)return null;
+                c=uid.GetComponent<Creature>();
+            }else if(!encounters.TryGetValue(id,out c))return null;
+            if(!Free(c))return null;
+            var p=c.GetComponent<Pickupable>();
+            return p && CatchKey(p)==key?p:null;
         }
         Creature Resolve(string id,string classId,Vector3 pos){
             Creature existing;
@@ -181,7 +203,7 @@ namespace BelowZeroDive
         }
         static string Pose(Transform tr){
             var p=tr.position;var q=tr.rotation;
-            return string.Join(",",new[]{p.x,p.y,p.z,q.x,q.y,q.z,q.w}.Select(n=>n.ToString("R",culture)).ToArray());
+            return string.Format(culture,"{0:0.00},{1:0.00},{2:0.00},{3:0.000},{4:0.000},{5:0.000},{6:0.000}",p.x,p.y,p.z,q.x,q.y,q.z,q.w);
         }
         void ReadPredator(string report){
             if(report==".")return;
@@ -201,18 +223,22 @@ namespace BelowZeroDive
             internal float offset=float.PositiveInfinity,received;
             internal Rigidbody body;
             internal Locomotion motion;
+            RigidbodyInterpolation interpolation;
             bool wasKinematic,wasEnabled,following;
             internal void TakeOver(Creature c){
                 if(following)return;
                 body=c.GetComponent<Rigidbody>();motion=c.GetComponent<Locomotion>();
                 wasKinematic=body && body.isKinematic;wasEnabled=motion && motion.enabled;
                 if(motion)motion.enabled=false;
-                if(body)body.isKinematic=true;
+                if(body){
+                    interpolation=body.interpolation;body.interpolation=RigidbodyInterpolation.None;
+                    body.isKinematic=true;
+                }
                 following=true;
             }
             internal void Release(){
                 if(!following)return;
-                if(body)body.isKinematic=wasKinematic;
+                if(body){body.isKinematic=wasKinematic;body.interpolation=interpolation;}
                 if(motion)motion.enabled=wasEnabled;
                 following=false;poses.Clear();offset=float.PositiveInfinity;
             }
@@ -223,7 +249,7 @@ namespace BelowZeroDive
         }
         internal void Clear(){
             foreach(var track in tracks.Values)track.Release();
-            tracks.Clear();Worm.Clear();
+            tracks.Clear();Worm.Clear();link.WildlifeIn=null;link.WildlifeOut=null;
         }
         internal void Animate(){
             Worm.Tick();
@@ -233,7 +259,9 @@ namespace BelowZeroDive
                 var c=pair.Key;var track=pair.Value;
                 if(!link.Visible || !c || now-track.received>1.5f){track.Release();continue;}
                 var poses=track.poses;if(poses.Count==0)continue;
-                float play=now-track.offset-.35f;
+                // Offset includes the fastest observed one-way delivery. Predict only a short distance
+                // beyond the newest sample; the coast below bounds movement during a loss burst.
+                float play=now-track.offset+.035f;
                 while(poses.Count>2 && poses[1].time<=play)poses.RemoveAt(0);
                 var a=poses[0];var b=poses.Count>1?poses[1]:a;
                 float weight=Mathf.InverseLerp(a.time,b.time,play);
@@ -245,37 +273,42 @@ namespace BelowZeroDive
                     target+=velocity*coast;
                 }
                 var facing=Quaternion.Slerp(a.rotation,b.rotation,weight);
-                float blend=1-Mathf.Exp(-22*Time.unscaledDeltaTime);
+                float blend=1-Mathf.Exp(-38*Time.unscaledDeltaTime);
                 var point=Vector3.Lerp(c.transform.position,target,blend);
                 c.transform.SetPositionAndRotation(point,Quaternion.Slerp(c.transform.rotation,facing,blend));
             }
         }
-        internal string Out(){
-            var batch=new List<string>();
-            for(int i=0;i<8;i++){var record=NextAnimal(i);if(record!="." && !batch.Contains(record))batch.Add(record);}
-            return string.Join("|",batch.ToArray());
-        }
-        string NextAnimal(int slot){
-            if(!host||!link.Visible || SharedStation.Active.WorldId==null)return ".";
+        internal IEnumerable<string> Out(){
+            if(!host || !link.Visible || SharedStation.Active==null || SharedStation.Active.WorldId==null)yield break;
             Vector3 peer=new Vector3(link.Remote.X,link.Remote.Y,link.Remote.Z);
             if(Time.realtimeSinceStartup>=nextScan){
                 nextScan=Time.realtimeSinceStartup+1;
                 foreach(var animal in wounded.Keys.Where(c=>!c || wounded[c]<Time.realtimeSinceStartup).ToArray())wounded.Remove(animal);
                 nearby.Clear();
                 nearby.AddRange(loaded.Where(c=>c && (c.transform.position-peer).sqrMagnitude<6400 && Free(c))
-                    .OrderBy(c=>(c.transform.position-peer).sqrMagnitude).Take(24));
+                    .OrderBy(c=>(c.transform.position-peer).sqrMagnitude));
             }
-            Creature creature=null;
-            if(slot==0 && wounded.Count>0){
+            if(wounded.Count>0){
                 urgentCursor=(urgentCursor+1)%wounded.Count;
-                var target=wounded.ElementAt(urgentCursor).Key;
-                if(target && (target.transform.position-peer).sqrMagnitude<8100)creature=target;
+                var injured=wounded.ElementAt(urgentCursor).Key;
+                if(injured && !nearby.Contains(injured) && (injured.transform.position-peer).sqrMagnitude<8100){
+                    var record=AnimalRecord(injured,peer);if(record!=null)yield return record;
+                }
             }
-            if(slot==1 && nearby.Count>0 && nearby[0] && (nearby[0].transform.position-peer).sqrMagnitude<144)creature=nearby[0];
-            if(!creature && nearby.Count>0){cursor=(cursor+1)%nearby.Count;creature=nearby[cursor];}
-            if(!creature)return ".";
+            // Keep the nearest school responsive while continuing to serve animals that
+            // swim past it. Starving a previously bound animal re-enables its local AI.
+            int close=Math.Min(32,nearby.Count);
+            int far=nearby.Count-close, rotating=Math.Min(16,far);
+            for(int i=0;i<close+rotating;i++){
+                var animal=nearby[i<close?i:close+(farCursor+i-close)%far];
+                if(!animal || !animal.isActiveAndEnabled)continue;
+                var record=AnimalRecord(animal,peer);if(record!=null)yield return record;
+            }
+            farCursor=far==0?0:(farCursor+rotating)%far;
+        }
+        string AnimalRecord(Creature creature,Vector3 peer){
             var uid=creature.GetComponent<PrefabIdentifier>();var health=creature.GetComponent<LiveMixin>();
-            Guid id;if(!uid || !health || !Guid.TryParse(uid.Id,out id) || health.health<=0)return ".";
+            Guid id;if(!uid || !health || !Guid.TryParse(uid.Id,out id) || health.health<=0)return null;
             var t=creature.transform;
             float guestDistance=Vector3.Distance(t.position,peer);
             bool delegateAI=guestDistance<30 && Player.main && Vector3.Distance(t.position,Player.main.transform.position)>guestDistance+8 &&
@@ -295,6 +328,7 @@ namespace BelowZeroDive
             for(int i=0;i<v.Length;i++)if(!float.TryParse(f[i+3],NumberStyles.Float,culture,out v[i])||!(Math.Abs(v[i])<100000))return;
             var pos=new Vector3(v[0],v[1],v[2]);var rot=new Quaternion(v[3],v[4],v[5],v[6]);
             if((Player.main.transform.position-pos).sqrMagnitude>10000 || Math.Abs(Quaternion.Dot(rot,rot)-1)>.03f || v[7]<=0)return;
+            if(Harvest.Active!=null && Harvest.Active.RetiredFish(f[1]))return;
             var creature=Resolve(f[1],f[2],pos);if(!creature)return;
             var health=creature.GetComponent<LiveMixin>();if(!health || !health.IsAlive() || v[7]>health.maxHealth)return;
             bool localAI=f.Length>=12 && f[11]=="1" && (pos-Player.main.transform.position).sqrMagnitude<2500;

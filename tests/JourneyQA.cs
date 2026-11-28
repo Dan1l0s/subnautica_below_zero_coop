@@ -129,10 +129,44 @@ public partial class PairQA {
         if(!Inventory.main.equipment.AddItem("Tank",new InventoryItem(tankItem),true))throw new Exception("Unable to equip dive tank");
         Player.main.oxygenMgr.AddOxygen(Player.main.oxygenMgr.GetOxygenCapacity());
     }
+    bool storyFilm { get {return record && Environment.GetEnvironmentVariable("DIVELINK_QA_SANCTUARY")=="1";} }
+    IEnumerator StartPartnerView(){
+        yield return AwaitLoot(()=>GameObject.Find("Dive Link - напарник")!=null,"partner mesh");
+        portraitPeer=GameObject.Find("Dive Link - напарник").transform;
+        portraitTorso=portraitPeer.GetComponentsInChildren<SkinnedMeshRenderer>().First(r=>r.name=="female_base_body_geo");
+        aimAtPartner=true;Camera.onPreCull+=FramePartner;
+        yield return new WaitForSecondsRealtime(2);
+    }
+    IEnumerator FilmHarvest(){
+        DayNightCycle.main.SetDayNightTime(.5f);
+        var midpoint=new Vector3(43,-8,-75);
+        ReturnToWater(midpoint+Vector3.right*(role=="host"?-1.7f:1.7f));
+        yield return StartPartnerView();
+        foreach(var kind in new[]{TechType.Quartz,TechType.Copper}){
+            var asset=CraftData.GetPrefabForTechTypeAsync(kind,false);yield return asset;
+            var sample=Instantiate(asset.GetResult(),midpoint+Vector3.down*.25f+Vector3.forward*(kind==TechType.Quartz?.3f:-.3f),Quaternion.identity).GetComponent<Pickupable>();
+            var body=sample.GetComponent<Rigidbody>();if(body)body.isKinematic=true;
+            Signal(role+"-sees-"+kind);
+            yield return AwaitLoot(()=>Has("host-sees-"+kind) && Has("guest-sees-"+kind),"shared sample");
+            yield return new WaitForSecondsRealtime(3);
+            string picker=kind==TechType.Quartz?"host":"guest";
+            if(role==picker){
+                int count=Inventory.main.container.GetCount(kind);
+                sample.OnHandClick(Player.main.GetComponent<GUIHand>());
+                yield return AwaitLoot(()=>Inventory.main.container.GetCount(kind)==count+1,"filmed pickup "+kind);
+            }
+            yield return AwaitLoot(()=>!sample || !sample.gameObject.activeSelf,"sample gone "+kind);
+            Signal(role+"-collected-"+kind);
+            yield return AwaitLoot(()=>Has("host-collected-"+kind) && Has("guest-collected-"+kind),"both observed collection");
+            yield return new WaitForSecondsRealtime(2);
+        }
+        aimAtPartner=false;Camera.onPreCull-=FramePartner;
+    }
     IEnumerator Sanctuary(){
         while(!Has("host-ready") || !Has("guest-ready"))yield return null;
         var story=Story.StoryGoalManager.main;
         yield return EquipDiveTank();
+        if(storyFilm)yield return FilmHarvest();
         var chamber=story.locationGoalTracker.goalData.goals.First(g=>g.key=="OnEnterSanctuaryCubeRoom").position;
         Player.main.SetPosition(chamber);
         AccessTools.Method(typeof(Player),"OnPlayerPositionCheat").Invoke(Player.main,null);
@@ -168,15 +202,23 @@ public partial class PairQA {
         Signal(role+"-cube-interactive");
         while(!Has("host-cube-interactive")||!Has("guest-cube-interactive"))yield return null;
         Logger.LogInfo("Cube oxygen="+Player.main.oxygenMgr.GetOxygenAvailable()+" hp="+Player.main.liveMixin.health);
+        if(storyFilm){
+            var point=terminal.transform.position+Vector3.forward*1.1f+Vector3.right*(role=="host"?-1.1f:1.1f);
+            Player.main.SetPosition(point);
+            yield return StartPartnerView();
+            Signal(role+"-film-terminal");
+            yield return AwaitLoot(()=>Has("host-film-terminal") && Has("guest-film-terminal"),"both at control");
+        }
         if(role=="host"){
             terminal.OnHandClick(Player.main.GetComponent<GUIHand>());
             Signal("first-cube-vote");
         }
         while(!Has("first-cube-vote"))yield return null;
-        yield return new WaitForSecondsRealtime(1.5f);
+        yield return new WaitForSecondsRealtime(storyFilm?7f:1.5f);
         if(Player.main.cinematicModeActive)throw new Exception("Cube started after only one vote");
         Signal(role+"-waiting-for-second");
         while(!Has("host-waiting-for-second") || !Has("guest-waiting-for-second"))yield return null;
+        if(storyFilm){aimAtPartner=false;Camera.onPreCull-=FramePartner;}
         if(role=="guest")terminal.OnHandClick(Player.main.GetComponent<GUIHand>());
         limit=Time.realtimeSinceStartup+15;
         while(!Player.main.cinematicModeActive && Time.realtimeSinceStartup<limit)yield return null;

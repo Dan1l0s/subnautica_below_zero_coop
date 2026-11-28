@@ -13,6 +13,7 @@ namespace BelowZeroDive
         public static Harvest Active;
         readonly DiveLink link;
         readonly HarvestLedger ledger;
+        readonly HashSet<string> caughtFish=new HashSet<string>(StringComparer.Ordinal);
         readonly HashSet<string> removed = new HashSet<string>();
         readonly Dictionary<string,Pickupable> loaded = new Dictionary<string,Pickupable>();
         Dictionary<Pickupable,string> anchors = new Dictionary<Pickupable,string>();
@@ -36,7 +37,7 @@ namespace BelowZeroDive
                 string path=Path.Combine(BepInEx.Paths.ConfigPath,"DiveLink",slot,"harvest-v1.log");
                 ledger=new HarvestLedger(path);
                 foreach(var award in ledger.Recipients)recovery.Enqueue(award);
-                foreach(string line in ledger.Entries) removed.Add(line.Split('|')[0]);
+                foreach(string line in ledger.Entries) Remember(line.Split('|')[0]);
             }
             OpenRocks(slot);OpenGarden(slot);
             link.Outgoing=()=>Outgoing()+"~"+RockFrame()+"~"+GardenFrame()+"~"+PopulationOut();
@@ -77,7 +78,13 @@ namespace BelowZeroDive
             loaded.Clear(); ambiguous.Clear();
             foreach(Pickupable p in UnityEngine.Object.FindObjectsOfType<Pickupable>())
             {
-                if(!Supported(p)||!Loose(p))continue;
+                if(!Supported(p)){
+                    if(ledger!=null && caughtFish.Count>0 && ItemData.Fish(p.GetTechType().ToString()) && Loose(p)){
+                        var identity=p.GetComponent<PrefabIdentifier>();if(identity && RetiredFish(identity.Id))p.gameObject.SetActive(false);
+                    }
+                    continue;
+                }
+                if(!Loose(p))continue;
                 string key=Key(p); nextAnchors[p]=key;
                 if(loaded.ContainsKey(key)) ambiguous.Add(key);
                 loaded[key]=p;
@@ -85,13 +92,23 @@ namespace BelowZeroDive
             }
             var previous=anchors;anchors=nextAnchors;nextAnchors=previous;ScanPopulation();
         }
+        void Remember(string key){
+            removed.Add(key);
+            if(key.StartsWith("Fish.",StringComparison.Ordinal))caughtFish.Add(key.Split(':')[1]);
+        }
+        internal bool RetiredFish(string id){return caughtFish.Contains(id);}
         void Hide(string key)
         {
-            removed.Add(key); Pickupable p;
+            Remember(key); Pickupable p;
+            if(key.StartsWith("Fish.",StringComparison.Ordinal) && Wildlife.Active!=null){
+                p=Wildlife.Active.CatchTarget(key);if(p && p!=pending)p.gameObject.SetActive(false);
+                return;
+            }
             if(loaded.TryGetValue(key,out p) && Loose(p) && p!=pending) p.gameObject.SetActive(false);
         }
         bool ReachableResource(string key,Vector3 diver){
             Pickupable item;
+            if(key.StartsWith("Fish.",StringComparison.Ordinal)){var target=Wildlife.Active==null?null:Wildlife.Active.CatchTarget(key);return target && (target.transform.position-diver).sqrMagnitude<=36;}
             if(ambiguous.Contains(key) || key.StartsWith("Rock",StringComparison.Ordinal) && !dropKeys.ContainsValue(key))return false;
             if(loaded.TryGetValue(key,out item) && Loose(item))return (item.transform.position-diver).sqrMagnitude<=36;
             // Independent Steam slots stream different resource populations. In a distant cell
@@ -114,22 +131,23 @@ namespace BelowZeroDive
         }
         public bool GuardForce(Pickupable p,ref bool result)
         {
-            if(!Supported(p))return false;
+            if(!Supported(p) && (Wildlife.Active==null || Wildlife.Active.CatchKey(p)==null))return false;
             result=Inventory.main.Pickup(p,false);
             return true;
         }
-        public bool QueueClick(Pickupable p){if(!Supported(p))return false; return !Intercept(p);}
+        public bool QueueClick(Pickupable p){return !Intercept(p);}
         public bool Intercept(Pickupable p)
         {
             if(SharedStation.Active!=null && SharedStation.Active.Imported(p))return false;
-            if(!Supported(p))return true;
+            string fish=Wildlife.Active==null || !p?null:Wildlife.Active.CatchKey(p);
+            if(!Supported(p) && fish==null)return true;
             if(!Loose(p) || !Inventory.main.container.HasRoomFor(p))return false;
-            string key=Key(p);
+            string key=fish??Key(p);
             if(removed.Contains(key) || ambiguous.Contains(key))return false;
             if(ledger!=null)
             {
                 if(Commit(key,Guid.NewGuid().ToString("N"),link.Profile)){
-                    removed.Add(key);p.gameObject.SetActive(false);Player.main.PlayGrab();
+                    Remember(key);p.gameObject.SetActive(false);Player.main.PlayGrab();
                 }
                 return false;
             }

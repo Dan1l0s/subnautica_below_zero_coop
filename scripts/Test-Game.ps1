@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$GameDirectory,[switch]$Pair,[switch]$Soak,[switch]$FurnitureAudit,[switch]$BayAudit,[switch]$FleetBuilds,[switch]$OtherVehicles,[switch]$Recovery,[switch]$BaseRecovery,[switch]$CleanGuest,[switch]$CleanTrain,[string]$SeedWorld,[string]$SeedPlugin,[switch]$SeedAfterRemoval,[ipaddress]$ConnectAddress='127.0.0.1',[ValidateRange(1,65535)][int]$ListenPort,[switch]$Expedition,[switch]$Catalog,[switch]$ExistingBuild,[switch]$LinkNoise,[switch]$Visible,[switch]$Rendering,[switch]$Record,[switch]$Campaign,[switch]$PartnerFilm,[switch]$Coast,[switch]$Handling,[switch]$Chair,[switch]$CabinTrip,[switch]$Fruit,[switch]$GroundItems,[switch]$SharedLoot,[switch]$Bed,[switch]$Respawn,[switch]$Transfer,[switch]$Architect,[switch]$Research,[switch]$Journey,[switch]$Landing,[switch]$Trail,[switch]$Spires,[switch]$WormHit,[switch]$WormPair,[switch]$Tower,[switch]$LateTower,[switch]$Frozen,[switch]$Gate,[switch]$Credits,[switch]$Caches,[switch]$Traverse,[switch]$Predator,[switch]$Sanctuary,[switch]$Outcrop,[int]$TimeoutSeconds=150)
+param([Parameter(Mandatory)][string]$GameDirectory,[switch]$Pair,[switch]$Soak,[switch]$FurnitureAudit,[switch]$BayAudit,[switch]$FleetBuilds,[switch]$OtherVehicles,[switch]$Recovery,[switch]$BaseRecovery,[switch]$CleanGuest,[switch]$CleanTrain,[string]$SeedWorld,[string]$SeedPlugin,[switch]$SeedAfterRemoval,[ipaddress]$ConnectAddress='127.0.0.1',[ValidateRange(1,65535)][int]$ListenPort,[switch]$Expedition,[switch]$Catalog,[switch]$ExistingBuild,[switch]$LinkNoise,[switch]$Visible,[switch]$Rendering,[switch]$Record,[switch]$Campaign,[switch]$PartnerFilm,[switch]$Coast,[switch]$Handling,[switch]$Chair,[switch]$CabinTrip,[switch]$Fruit,[switch]$GroundItems,[switch]$School,[switch]$SharedLoot,[switch]$Bed,[switch]$Respawn,[switch]$Transfer,[switch]$Architect,[switch]$Research,[switch]$Journey,[switch]$Landing,[switch]$Trail,[switch]$Spires,[switch]$WormHit,[switch]$WormPair,[switch]$Tower,[switch]$LateTower,[switch]$Frozen,[switch]$Gate,[switch]$Credits,[switch]$Caches,[switch]$Traverse,[switch]$Predator,[switch]$Sanctuary,[switch]$Outcrop,[int]$TimeoutSeconds=150)
 $ErrorActionPreference='Stop'
 if($Campaign){$Pair=$true;$Landing=$true;$Transfer=$true;$Credits=$true;if(!$PSBoundParameters.ContainsKey('TimeoutSeconds')){$TimeoutSeconds=1800}}
 if($PartnerFilm){$Pair=$true;$Record=$true}
@@ -6,7 +6,7 @@ if($LateTower){$Tower=$true}
 if($WormHit){$WormPair=$true}
 if($WormPair){$Spires=$true}
 if($Credits){$Gate=$true}
-if($SharedLoot){$Pair=$true}
+if($School -or $SharedLoot){$Pair=$true}
 if($CabinTrip){$Pair=$true}
 if($Chair){$Handling=$true}
 if($Coast -or $Handling -or $Caches -or $Gate -or $Frozen -or $Tower -or $Spires -or $FurnitureAudit -or $BayAudit -or $FleetBuilds){$Pair=$true}
@@ -87,7 +87,7 @@ try{
     if($WormHit){$env:DIVELINK_QA_WORM_HIT="1"}
     if($WormPair){$env:DIVELINK_QA_WORM_PAIR="1"}
     if($Credits){$env:DIVELINK_QA_CREDITS="1"}
-    if($SharedLoot){$Pair=$true}
+    if($School -or $SharedLoot){$Pair=$true}
 if($CabinTrip){$Pair=$true}
 if($Chair){$env:DIVELINK_QA_CHAIR="1"}
     if($Coast){$env:DIVELINK_QA_COAST="1"}
@@ -105,6 +105,7 @@ if($Chair){$env:DIVELINK_QA_CHAIR="1"}
     if($Record){$env:DIVELINK_QA_RECORD="1";$env:DIVELINK_QA_WIDTH="800";$env:DIVELINK_QA_HEIGHT="450"}
     if($Fruit){$env:DIVELINK_QA_FRUIT="1"}
     if($CabinTrip){$env:DIVELINK_QA_CABIN_TRIP="1"}
+    if($School){$env:DIVELINK_QA_SCHOOL="1"}
     if($SharedLoot){$env:DIVELINK_QA_SHARED_LOOT="1"}
     if($GroundItems){$env:DIVELINK_QA_GROUND="1"}
     if($Bed){$env:DIVELINK_QA_BED="1"}
@@ -189,7 +190,12 @@ if($Chair){$env:DIVELINK_QA_CHAIR="1"}
             if(($Pair -and (Test-Path (Join-Path $test $match))) -or (!$Pair -and (Test-Path $log) -and (Select-String -LiteralPath $log -SimpleMatch -Pattern $match -Quiet))){$done++}
             elseif($job.proc.HasExited){throw "Test client exited: $($job.role)"}
         }
-        if($done -eq $jobs.Count){if($Recovery){& "$PSScriptRoot/Restart-Clients.ps1" -TestDir $test.FullName -Jobs $jobs -Code $sessionCode -Tag $tag -Timeout $TimeoutSeconds};Write-Host "PASS $($test.FullName)";return}
+        if($done -eq $jobs.Count){
+            if($School){
+                & python "$PSScriptRoot/Measure-School.py" $test.FullName
+                if($LASTEXITCODE -ne 0){throw "School position check failed: $($test.FullName)"}
+            }
+            if($Recovery){& "$PSScriptRoot/Restart-Clients.ps1" -TestDir $test.FullName -Jobs $jobs -Code $sessionCode -Tag $tag -Timeout $TimeoutSeconds};Write-Host "PASS $($test.FullName)";return}
     }while([DateTime]::UtcNow -lt $until)
     throw "Timed out. Logs: $($test.FullName)"
 }finally{
@@ -199,7 +205,7 @@ if($Chair){$env:DIVELINK_QA_CHAIR="1"}
     foreach($p in Get-CimInstance Win32_Process -Filter "Name='SubnauticaZero.exe'"){
         if($p.ExecutablePath -in $expected -and $p.CommandLine.Contains($tag)){Stop-Process -Id $p.ProcessId -Force}
     }
-    Remove-Item Env:DIVELINK_QA_SHARED_LOOT,Env:DIVELINK_QA_CABIN_TRIP,Env:DIVELINK_QA_LATE_TOWER,Env:DIVELINK_QA_SAVED_BUILD,Env:DIVELINK_QA_CLEAN_GUEST,Env:DIVELINK_QA_CAMPAIGN,Env:DIVELINK_QA_WORM_HIT,Env:DIVELINK_QA_COAST,Env:DIVELINK_QA_CREDITS,Env:DIVELINK_QA_CHAIR,Env:DIVELINK_QA_HANDLING,Env:DIVELINK_QA_CACHES,Env:DIVELINK_QA_GATE,Env:DIVELINK_QA_PARTNER_FILM,Env:DIVELINK_QA_WORM_PAIR,Env:DIVELINK_QA_FROZEN,Env:DIVELINK_QA_TOWER,Env:DIVELINK_QA_SPIRES,Env:DIVELINK_QA_FLEET_BUILDS,Env:DIVELINK_QA_BAY,Env:DIVELINK_QA_FURNITURE,Env:DIVELINK_QA_SOAK,Env:DIVELINK_QA_FRUIT,Env:DIVELINK_QA_GROUND,Env:DIVELINK_QA_BED,Env:DIVELINK_QA_RESPAWN,Env:DIVELINK_QA_TRANSFER,Env:DIVELINK_QA_ARCHITECT,Env:DIVELINK_QA_RESEARCH,Env:DIVELINK_QA_PORT,Env:DIVELINK_QA_RECORD,Env:DIVELINK_QA_JOURNEY,Env:DIVELINK_QA_LANDING,Env:DIVELINK_QA_TRAIL,Env:DIVELINK_QA_TRAVERSE,Env:DIVELINK_QA_PREDATOR,Env:DIVELINK_QA_SANCTUARY,Env:DIVELINK_QA_OUTCROP,Env:DIVELINK_QA_ROLE,Env:DIVELINK_QA_SIGNALS,Env:DIVELINK_QA_WIDTH,Env:DIVELINK_QA_HEIGHT,Env:DIVELINK_QA_VEHICLES,Env:DIVELINK_QA_RECOVERY,Env:DIVELINK_QA_BASE,Env:DIVELINK_QA_EXPEDITION,Env:DIVELINK_QA_CATALOG,Env:DIVELINK_QA_NOISE -ErrorAction SilentlyContinue
+    Remove-Item Env:DIVELINK_QA_SCHOOL,Env:DIVELINK_QA_SHARED_LOOT,Env:DIVELINK_QA_CABIN_TRIP,Env:DIVELINK_QA_LATE_TOWER,Env:DIVELINK_QA_SAVED_BUILD,Env:DIVELINK_QA_CLEAN_GUEST,Env:DIVELINK_QA_CAMPAIGN,Env:DIVELINK_QA_WORM_HIT,Env:DIVELINK_QA_COAST,Env:DIVELINK_QA_CREDITS,Env:DIVELINK_QA_CHAIR,Env:DIVELINK_QA_HANDLING,Env:DIVELINK_QA_CACHES,Env:DIVELINK_QA_GATE,Env:DIVELINK_QA_PARTNER_FILM,Env:DIVELINK_QA_WORM_PAIR,Env:DIVELINK_QA_FROZEN,Env:DIVELINK_QA_TOWER,Env:DIVELINK_QA_SPIRES,Env:DIVELINK_QA_FLEET_BUILDS,Env:DIVELINK_QA_BAY,Env:DIVELINK_QA_FURNITURE,Env:DIVELINK_QA_SOAK,Env:DIVELINK_QA_FRUIT,Env:DIVELINK_QA_GROUND,Env:DIVELINK_QA_BED,Env:DIVELINK_QA_RESPAWN,Env:DIVELINK_QA_TRANSFER,Env:DIVELINK_QA_ARCHITECT,Env:DIVELINK_QA_RESEARCH,Env:DIVELINK_QA_PORT,Env:DIVELINK_QA_RECORD,Env:DIVELINK_QA_JOURNEY,Env:DIVELINK_QA_LANDING,Env:DIVELINK_QA_TRAIL,Env:DIVELINK_QA_TRAVERSE,Env:DIVELINK_QA_PREDATOR,Env:DIVELINK_QA_SANCTUARY,Env:DIVELINK_QA_OUTCROP,Env:DIVELINK_QA_ROLE,Env:DIVELINK_QA_SIGNALS,Env:DIVELINK_QA_WIDTH,Env:DIVELINK_QA_HEIGHT,Env:DIVELINK_QA_VEHICLES,Env:DIVELINK_QA_RECOVERY,Env:DIVELINK_QA_BASE,Env:DIVELINK_QA_EXPEDITION,Env:DIVELINK_QA_CATALOG,Env:DIVELINK_QA_NOISE -ErrorAction SilentlyContinue
     $pairLease.ReleaseMutex()
     $pairLease.Dispose()
 }

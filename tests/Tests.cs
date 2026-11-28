@@ -28,10 +28,13 @@ class Tests {
     var harvest=new HarvestLedger(path);
     Check(harvest.Claim(fresh,ticket,recipient),"durable harvest grant with recipient");
     Check(HarvestLedger.ValidKey("RockLimestoneChunk.Copper:1:2:3") && !HarvestLedger.ValidKey("RockUnknown.Copper:1:2:3"),"outcrop grant has a distinct durable identity");
+    string fishKey="Fish.ArcticPeeper:"+Guid.NewGuid().ToString("D");
+    Check(harvest.Claim(fishKey,ticket,recipient) && !new HarvestLedger(path).Claim(fishKey,Guid.NewGuid().ToString("N"),recipient)
+        && ItemData.Valid("ArcticPeeper!Fresh"),"one durable catch per host fish identity");
     File.AppendAllText(path,"Titanium:7:8:");
     harvest=new HarvestLedger(path);
     Check(harvest.Owner(legacy)==ticket && harvest.Recipients[fresh]==recipient &&
-        !harvest.Claim(fresh,Guid.NewGuid().ToString("N"),recipient) && harvest.Entries.Count==2,
+        !harvest.Claim(fresh,Guid.NewGuid().ToString("N"),recipient) && harvest.Recipients[fishKey]==recipient && harvest.Entries.Count==3,
         "legacy claim and grant survived interrupted append; duplicate rejected");
     foreach(string cut in new[]{"before","after"}){
       var start=new ProcessStartInfo(typeof(Tests).Assembly.Location,cut+" \""+root+"\""){UseShellExecute=false,RedirectStandardOutput=true,CreateNoWindow=true};
