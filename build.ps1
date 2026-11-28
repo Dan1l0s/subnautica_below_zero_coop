@@ -29,6 +29,7 @@ function Compile([string[]]$Options){
     if($LASTEXITCODE -ne 0){throw 'Ошибка компиляции.'}
 }
 $plugin="$payload/BepInEx/plugins/DiveLink.dll"
+if($TestsOnly -and !(Test-Path -LiteralPath $plugin)){throw 'Сначала соберите игровой плагин без параметра -TestsOnly.'}
 if(!$TestsOnly){
     $sources=@(Get-ChildItem src/DiveLink/*.cs|ForEach-Object FullName)
     Compile (@('/noconfig','/nostdlib','/target:library',"/out:$plugin")+$gameRefs+$sources)

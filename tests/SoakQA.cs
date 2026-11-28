@@ -34,23 +34,31 @@ public partial class PairQA {
         }
         var names=new[]{"SmallLocker","BatteryCharger","PowerCellCharger","Recyclotron","Fabricator","Aquarium","PlanterBox"};
         var center=habitat.GridToWorld(new Int3(1,1,1));
-        if(role=="guest"){
-            for(int i=0;i<names.Length;i++){
-                var type=(TechType)Enum.Parse(typeof(TechType),names[i]);
-                var asset=CraftData.GetPrefabForTechTypeAsync(type,false);yield return asset;
-                if(!asset.GetResult())throw new Exception("Missing fixture "+type);
-                var go=Instantiate(asset.GetResult(),habitat.GetComponent<SubRoot>().modulesRoot,false);
-                go.transform.position=center+Vector3.right*(i%4)+Vector3.forward*(i/4);
-                var c=go.GetComponent<Constructable>();Logger.LogInfo("Placing "+type+" via "+c.GetType().Name);c._constructed=false;c.constructedAmount=1;c.SetIsInside(true);c.SetState(true,true);
+        foreach(string builder in new[]{"guest","host"}){
+            var before=names.Select(n=>habitat.GetComponentsInChildren<Constructable>(true).Count(c=>c.constructed && c.techType.ToString()==n)).ToArray();
+            Signal(role+"-layout-before-"+builder);
+            while(!Has("host-layout-before-"+builder)||!Has("guest-layout-before-"+builder))yield return null;
+            if(role==builder){
+                for(int i=0;i<names.Length;i++){
+                    var type=(TechType)Enum.Parse(typeof(TechType),names[i]);
+                    var asset=CraftData.GetPrefabForTechTypeAsync(type,false);yield return asset;
+                    if(!asset.GetResult())throw new Exception("Missing fixture "+type);
+                    var go=Instantiate(asset.GetResult(),habitat.GetComponent<SubRoot>().modulesRoot,false);
+                    go.transform.position=center+Vector3.right*(i%4)+Vector3.forward*(i/4+(builder=="host"?3:0));
+                    var c=go.GetComponent<Constructable>();Logger.LogInfo("Placing "+type+" via "+c.GetType().Name);c._constructed=false;c.constructedAmount=1;c.SetIsInside(true);c.SetState(true,true);
+                }
+                Signal(builder+"-furnished");
             }
-            Signal("guest-furnished");
+            while(!Has(builder+"-furnished"))yield return null;
+            yield return new WaitForSecondsRealtime(15);
+            var objects=habitat.GetComponentsInChildren<Constructable>(true).Where(c=>c.constructed).ToArray();
+            var delta=names.Select((n,i)=>objects.Count(c=>c.techType.ToString()==n)-before[i]).ToArray();
+            var counts=names.Select((n,i)=>n+"="+delta[i]).ToArray();
+            File.WriteAllLines(Path.Combine(signals,role+"-built-by-"+builder+".txt"),counts);
+            if(delta[0]!=1)throw new Exception("Control locker missing");
+            Signal(role+"-layout-after-"+builder);
+            while(!Has("host-layout-after-"+builder)||!Has("guest-layout-after-"+builder))yield return null;
         }
-        while(!Has("guest-furnished"))yield return null;
-        yield return new WaitForSecondsRealtime(15);
-        var objects=habitat.GetComponentsInChildren<Constructable>(true).Where(c=>c.constructed).ToArray();
-        var counts=names.Select(n=>n+"="+objects.Count(c=>c.techType.ToString()==n)).ToArray();
-        File.WriteAllLines(Path.Combine(signals,role+"-furniture.txt"),counts);
-        if(!objects.Any(c=>c.techType==TechType.SmallLocker))throw new Exception("Control locker missing");
         Signal(role+"-pass");
     }
     IEnumerator BayAudit(){
