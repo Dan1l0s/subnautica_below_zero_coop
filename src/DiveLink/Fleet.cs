@@ -300,7 +300,7 @@ namespace BelowZeroDive
                 while(!closed && world==session && (WaitScreen.IsWaiting || !LargeWorldStreamer.main ||
                     !LargeWorldStreamer.main.IsReady() || !SaveLoadManager.main || SaveLoadManager.main.isLoading))yield return null;
                 if(closed || world!=session || !catalogIds.Contains(id))yield break;
-                string uid=new Guid(CargoStore.Id(session+"craft"+id)).ToString("D");
+                string uid=ReplicaUid(id,session);
                 UniqueIdentifier old;GameObject obj;
                 if(UniqueIdentifier.TryGetIdentifier(uid,out old)&&old)obj=old.gameObject;
                 else{obj=UnityEngine.Object.Instantiate(task.GetResult(),p,q);var ident=obj.GetComponent<UniqueIdentifier>();if(!ident){UnityEngine.Object.Destroy(obj);yield break;}ident.Id=uid;}

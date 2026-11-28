@@ -128,6 +128,13 @@ namespace BelowZeroDive
                 Clean(s.container,enabled,id,box.capacity);
                 if(enabled)shared.Add(box);
             }
+            foreach(var c in UnityEngine.Object.FindObjectsOfType<Constructable>()){
+                if(!c.constructed || c is ConstructableBase || IsLocker(c) || !Construction.Furniture(c.techType))continue;
+                var parent=c.GetComponentInParent<Base>();var uid=c.GetComponent<UniqueIdentifier>();
+                if(!parent || !uid || !CargoStore.Identifier(Identity(parent)) || !CargoStore.Identifier(Identity(c)))continue;
+                shared.Add(new BoxView{id=Identity(c),raw=uid.Id,parent=Identity(parent),pos=c.transform.position,
+                    rot=c.transform.rotation,tech=(int)c.techType,capacity=0});
+            }
             var recovery=savedBoxes.Values.Where(b=>!nearby.ContainsKey(b.id)&&Count(Box(b.id))>0).ToArray();
             foreach(var b in recovery){nearby[b.id]=b;shared.Add(b);}
             mirrors.Update(new StationView{boxes=recovery,bases=new FloorPlan[0]});
@@ -179,6 +186,12 @@ namespace BelowZeroDive
             if(response.StartsWith(f[0]+",",StringComparison.Ordinal))return;
             response=f[0]+",no";
             if(GroundCommand(diver,f,v,pos) || FriendCommand(diver,f,v))return;
+            if(f[5]=="dismantle" && Construction.Active!=null && view!=null){
+                var furniture=view.boxes.FirstOrDefault(b=>b.id==f[2] && b.capacity==0 && !string.IsNullOrEmpty(b.raw));
+                UniqueIdentifier uid;
+                if(furniture!=null && (furniture.pos-pos).sqrMagnitude<=25 && UniqueIdentifier.TryGetIdentifier(furniture.raw,out uid) && uid &&
+                    Construction.Active.Dismantle(uid.GetComponent<Constructable>(),diver)){response=f[0]+",ok";scanAt=0;return;}
+            }
             BoxView box;
             if(!nearby.TryGetValue(f[2],out box)||!store.Shared(box.id)||(pos-BoxPosition(box)).sqrMagnitude>25)return;
             if(Construction.Active!=null && Construction.Active.IsRemoved(box.id))return;

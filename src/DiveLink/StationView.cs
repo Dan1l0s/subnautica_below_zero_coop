@@ -69,7 +69,7 @@ namespace BelowZeroDive
                         var b=new BoxView{id=Token(r),pos=Point(r),rot=Rotation(r),tech=r.ReadInt32(),capacity=Size(r,4096)};
                         if(format>=2){b.raw=r.ReadString();b.parent=r.ReadString();Guid uid;if(b.raw!="" && (!Guid.TryParse(b.raw,out uid)||CargoStore.Id(b.raw)!=b.id||!CargoStore.Identifier(b.parent)))throw new InvalidDataException();}
                         if(format>=4)b.fabricator=r.ReadBoolean();
-                        if(b.tech!=0 && b.tech!=(int)TechType.Locker && b.tech!=(int)TechType.SmallLocker)throw new InvalidDataException();v.boxes[j]=b;
+                        if(b.tech!=0 && !Construction.Furniture((TechType)b.tech) && !Fleet.VehicleType((TechType)b.tech))throw new InvalidDataException();v.boxes[j]=b;
                     }
                     if(format>=2){v.removed=new string[Size(r,65536)];for(int j=0;j<v.removed.Length;j++){Guid uid;v.removed[j]=r.ReadString();if(!Guid.TryParse(v.removed[j],out uid))throw new InvalidDataException();}}
                     v.items=new ItemView[Size(r,65536)];for(int j=0;j<v.items.Length;j++){

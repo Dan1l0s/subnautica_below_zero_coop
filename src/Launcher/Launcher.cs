@@ -35,7 +35,7 @@ internal class Launcher : Form
     {c.Text=caption;c.SetBounds(x,y,w,h);Controls.Add(c);}
     public Launcher()
     {
-        Text="Dive Link 0.11  |  Below Zero";ClientSize=new Size(540,370);FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;StartPosition=FormStartPosition.CenterScreen;
+        Text="Dive Link 0.12  |  Below Zero";ClientSize=new Size(540,370);FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;StartPosition=FormStartPosition.CenterScreen;
         Font=new Font("Segoe UI",10);
         Add(new Label(),"Subnautica: Below Zero",20,14,490,26);
         Add(new Label(),"Папка игры",20,48,170,24);Add(game,Detect(),20,72,408,27);

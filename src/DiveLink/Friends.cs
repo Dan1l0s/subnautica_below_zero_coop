@@ -146,7 +146,7 @@ namespace BelowZeroDive
             look=null;
             if(view==null||Camera.main==null||(store==null&&!link.Visible)||Time.timeScale==0||Player.main.GetPDA().isInUse)return;
             var cam=Camera.main;float best=float.MaxValue;
-            foreach(var b in view.boxes)if(Range(BoxPosition(b))<=25 && Pick(BoxPosition(b)+Vector3.up*.55f,.95f,cam,ref best))look=b.id;
+            foreach(var b in view.boxes)if(b.capacity>0 && Range(BoxPosition(b))<=25 && Pick(BoxPosition(b)+Vector3.up*.55f,.95f,cam,ref best))look=b.id;
             if(Together && Pick(Point(link.Remote)+Vector3.up*.4f,.75f,cam,ref best))look=link.PeerProfile;
             if(look!=null&&Input.GetKeyDown(KeyCode.E))Open(look);
         }

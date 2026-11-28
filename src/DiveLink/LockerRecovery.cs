@@ -31,6 +31,8 @@ namespace BelowZeroDive
         IEnumerator PlaceLocker(string raw,Base habitat,BoxView box,Action<Constructable> done){
             var asset=CraftData.GetPrefabForTechTypeAsync((TechType)box.tech,false);yield return asset;
             if(closed || !habitat || IsRemoved(box.id) || !asset.GetResult())yield break;
+            var template=asset.GetResult().GetComponent<Constructable>();
+            if(!template || template is ConstructableBase)yield break;
             UniqueIdentifier old;
             if(UniqueIdentifier.TryGetIdentifier(raw,out old) && old){
                 var c=old.GetComponent<Constructable>();
@@ -52,7 +54,7 @@ namespace BelowZeroDive
         public string[] RemovedIds(){return removedLockers.Values.ToArray();}
         public bool Dismantle(Constructable locker,string recipient){
             if(!host || !locker || !locker.constructed || !locker.GetComponentInParent<Base>() ||
-                (locker.techType!=TechType.SmallLocker && locker.techType!=TechType.Locker))return false;
+                !Furniture(locker.techType))return false;
             string reason;if(!locker.CanDeconstruct(out reason))return false;
             string raw=Raw(locker),id=Key(locker);
             if(IsRemoved(id))return false;
@@ -66,7 +68,7 @@ namespace BelowZeroDive
         static void RemoveLoaded(string raw){
             UniqueIdentifier old;if(!UniqueIdentifier.TryGetIdentifier(raw,out old)||!old)return;
             var locker=old.GetComponent<Constructable>();
-            if(locker && (locker.techType==TechType.Locker || locker.techType==TechType.SmallLocker) && locker.GetComponentInParent<Base>())
+            if(locker && Furniture(locker.techType) && locker.GetComponentInParent<Base>())
                 UnityEngine.Object.Destroy(locker.gameObject);
         }
         void MirrorLockers(){
@@ -129,7 +131,7 @@ namespace BelowZeroDive
         }
         static bool KeyMismatch(string path,string raw,BoxView box){
             return CargoStore.Id(raw)!=box.id || Path.GetFileNameWithoutExtension(path)!=box.id ||
-                (box.tech!=(int)TechType.Locker && box.tech!=(int)TechType.SmallLocker);
+                !Furniture((TechType)box.tech);
         }
         IEnumerator RestoreLocker(LockerRecord record,Base parent){
             bool done=false;
@@ -141,7 +143,7 @@ namespace BelowZeroDive
     static class SharedLockerRemoval{
         static IEnumerator Completed(IOut<bool> result,IOut<string> reason){result.Set(false);reason.Set("");yield break;}
         static bool Prefix(Constructable __instance,IOut<bool> __0,IOut<string> __1,ref IEnumerator __result){
-            if(!__instance.constructed || (__instance.techType!=TechType.Locker && __instance.techType!=TechType.SmallLocker) ||
+            if(!__instance.constructed || (__instance is ConstructableBase || !Construction.Furniture(__instance.techType)) ||
                 !__instance.GetComponentInParent<Base>() || SharedStation.Active==null || !SharedStation.Active.AskDismantle(__instance))return true;
             __result=Completed(__0,__1);return false;
         }

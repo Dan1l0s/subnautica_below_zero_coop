@@ -41,7 +41,7 @@ if(!$TestsOnly){
     $launcher=Join-Path $buildRoot 'Launcher.exe'
     $shared=(Resolve-Path src/Launcher/Files.cs).Path
     Compile ($forms+@("/resource:$archive,payload","/out:$launcher",$shared,(Resolve-Path src/Launcher/Launcher.cs).Path))
-    $setup=Join-Path (Resolve-Path artifacts) 'DiveLink-Setup-0.11.exe'
+    $setup=Join-Path (Resolve-Path artifacts) 'DiveLink-Setup-0.12.exe'
     Compile ($forms+@("/resource:$launcher,launcher","/out:$setup",$shared,(Resolve-Path src/Launcher/Setup.cs).Path))
 }
 if($CompileTests -or $TestsOnly){

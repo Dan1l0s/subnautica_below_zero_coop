@@ -81,8 +81,14 @@ namespace BelowZeroDive
             Queue(Raw(b),prior,new StationView{world=World,bases=new[]{p},boxes=new BoxView[0],items=new ItemView[0]});
             habitats[key]=b;revisions[key]=Stamp(World,p);
         }
+        internal static bool Furniture(TechType type){
+            return type==TechType.SmallLocker || type==TechType.Locker || TechData.GetBuildable(type);
+        }
+        internal void QueueVehicle(string raw, BoxView craft){
+            Queue(raw,"vehicle",new StationView{world=World,bases=new FloorPlan[0],boxes=new[]{craft},items=new ItemView[0]});
+        }
         public void Locker(Constructable c){
-            if(Applying||World==null||!c.constructed||(c.techType!=TechType.Locker&&c.techType!=TechType.SmallLocker))return;
+            if(Applying||World==null||!c.constructed||(c is ConstructableBase || !Furniture(c.techType)))return;
             var parent=c.GetComponentInParent<Base>();if(!parent)return;
             var box=new BoxView{id=Key(c),pos=c.transform.position,rot=c.transform.rotation,tech=(int)c.techType,capacity=64};
             var state=new StationView{world=World,bases=new FloorPlan[0],boxes=new[]{box},items=new ItemView[0]};
@@ -127,8 +133,13 @@ namespace BelowZeroDive
                         yield return NativeBase(p,f[0],created=>ok=true);
                     }
                 }else if(state.boxes.Length==1&&state.bases.Length==0){
-                    var box=state.boxes[0];if(box.tech!=(int)TechType.SmallLocker&&box.tech!=(int)TechType.Locker)yield break;
+                    var box=state.boxes[0];
                     if(CargoStore.Id(f[0])!=box.id)yield break;
+                    if(f[1]=="vehicle" && Fleet.Active!=null && Fleet.VehicleType((TechType)box.tech)){
+                        yield return Fleet.Active.ReceiveBuild(f[0],box,accepted=>ok=accepted);
+                        yield break;
+                    }
+                    if(!Furniture((TechType)box.tech))yield break;
                     var b=Find(f[1]);if(!b)yield break;
                     string path=LockerPath(box.id);
                     if(File.Exists(path) && IsRemoved(box.id))yield break;
