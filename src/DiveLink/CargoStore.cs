@@ -1,5 +1,6 @@
 ﻿using System;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Collections.Generic;
 using System.Security.Cryptography;
@@ -46,6 +47,13 @@ namespace BelowZeroDive
                 foreach(string file in logs){
                     if(Path.GetFileName(file)!=Filename(sequence+1))throw new InvalidDataException("Пропущена операция склада.");
                     string[] rec=File.ReadAllText(file).Split('|');
+                    if(rec.Length==7 && rec[0]=="craft"){
+                        int count;
+                        if(Id(string.Join("|",rec,0,6))!=rec[6] || !int.TryParse(rec[4],out count) ||
+                            !ApplyRecipe(rec[1],rec[2],rec[3],count,rec[5],false,null))
+                            throw new InvalidDataException("Повреждена запись изготовления.");
+                        continue;
+                    }
                     if(rec.Length!=6 || Id(string.Join("|",rec,0,5))!=rec[5])throw new InvalidDataException("Повреждён журнал склада.");
                     int version;
                     if(!int.TryParse(rec[4],out version) || !CanApply(rec[0],rec[1],rec[2],rec[3],version))
@@ -81,7 +89,7 @@ namespace BelowZeroDive
             if(!Identifier(id)||!Mineral(kind)||!Owner(to)||from==to||v<0||v==int.MaxValue)return false;
             CargoItem item=Find(id);
             if(item==null)return from=="-" && v==0;
-            return from[0]!='N' && item.Owner==from && item.Kind==kind && item.Version==v;
+            return from[0]!='N' && from[0]!='C' && item.Owner==from && item.Kind==kind && item.Version==v;
         }
         void Apply(string id,string kind,string to,int version){
             items[id]=new CargoItem{Id=id,Kind=kind,Owner=to,Version=version+1};sequence++;
@@ -92,6 +100,33 @@ namespace BelowZeroDive
             string record=string.Join("|",new[]{id,kind,from,to,expectedVersion.ToString(System.Globalization.CultureInfo.InvariantCulture)});
             Publish(Path.Combine(directory,Filename(sequence+1)),record+"|"+Id(record));
             Apply(id,kind,to,expectedVersion);return true;
+        }
+        // Keep spent input identities to suppress items resurrected by an older native save.
+        // All consumed inputs and all outputs share one durable sequence number.
+        public bool Recipe(string order,string owner,string kind,int count,string inputs,Func<bool> charge){
+            return ApplyRecipe(order,owner,kind,count,inputs,true,charge);
+        }
+        bool ApplyRecipe(string order,string owner,string kind,int count,string inputs,bool write,Func<bool> charge){
+            if(!Identifier(order)||!Owner(owner)||owner[0]!='B'||!Plain(kind)||count<1||count>16)return false;
+            var tokens=inputs.Split(':');if(tokens.Length>64)return false;
+            var spent=new List<CargoItem>();
+            foreach(var token in tokens){
+                var pair=token.Split('.');int version;
+                if(pair.Length!=2||!Identifier(pair[0])||!int.TryParse(pair[1],out version))return false;
+                var item=Find(pair[0]);
+                if(item==null||item.Owner!=owner||item.Version!=version||spent.Contains(item))return false;
+                spent.Add(item);
+            }
+            var products=Enumerable.Range(0,count).Select(i=>Id("craft|"+order+"|"+i)).ToArray();
+            if(products.Any(id=>Find(id)!=null))return false;
+            if(write){
+                if(charge!=null && !charge())return false;
+                string record=string.Join("|",new[]{"craft",order,owner,kind,count.ToString(),inputs});
+                Publish(Path.Combine(directory,Filename(sequence+1)),record+"|"+Id(record));
+            }
+            foreach(var item in spent){item.Owner="C"+order;item.Version++;}
+            foreach(var id in products)items[id]=new CargoItem{Id=id,Kind=kind,Owner=owner,Version=1};
+            sequence++;return true;
         }
         public void Dispose(){lease.Dispose();}
     }

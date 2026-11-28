@@ -7,7 +7,7 @@ using UnityEngine;
 
 namespace BelowZeroDive
 {
-    [Serializable] public class BoxView { public string id,raw,parent;public Vector3 pos;public Quaternion rot;public int tech,capacity; }
+    [Serializable] public class BoxView { public string id,raw,parent;public bool fabricator;public Vector3 pos;public Quaternion rot;public int tech,capacity; }
     [Serializable] public class ItemView { public string id,kind,owner;public int version; }
     [Serializable] public class FloorPlan
     {
@@ -39,8 +39,9 @@ namespace BelowZeroDive
                 using(var z=new DeflateStream(output,CompressionMode.Compress,true))using(var w=new BinaryWriter(z)){
                     bool withUtilities=utilities!=null && utilities.Length>0;
                     bool extended=withUtilities || (removed!=null && removed.Length>0)||Array.Exists(boxes,b=>!string.IsNullOrEmpty(b.raw));
-                    w.Write(withUtilities?3:extended?2:1);w.Write(world);w.Write(boxes.Length);
-                    foreach(var b in boxes){w.Write(b.id);Pose(w,b.pos,b.rot);w.Write(b.tech);w.Write(b.capacity);if(extended){w.Write(b.raw??"");w.Write(b.parent??"");}}
+                    bool devices=withUtilities && Array.Exists(boxes,b=>b.fabricator);
+                    w.Write(devices?4:withUtilities?3:extended?2:1);w.Write(world);w.Write(boxes.Length);
+                    foreach(var b in boxes){w.Write(b.id);Pose(w,b.pos,b.rot);w.Write(b.tech);w.Write(b.capacity);if(extended){w.Write(b.raw??"");w.Write(b.parent??"");}if(devices)w.Write(b.fabricator);}
                     if(extended){w.Write(removed==null?0:removed.Length);if(removed!=null)foreach(string rawId in removed)w.Write(rawId);}
                     w.Write(items.Length);
                     foreach(var i in items){w.Write(i.id);w.Write(i.kind);w.Write(i.owner);w.Write(i.version);}
@@ -62,11 +63,12 @@ namespace BelowZeroDive
             using(var input=new MemoryStream(bytes))using(var z=new DeflateStream(input,CompressionMode.Decompress))using(var raw=new MemoryStream()){
                 byte[] chunk=new byte[4096];int n;while((n=z.Read(chunk,0,chunk.Length))>0){if(raw.Length+n>4194304)throw new InvalidDataException();raw.Write(chunk,0,n);}
                 raw.Position=0;using(var r=new BinaryReader(raw)){
-                    int format=r.ReadInt32();if(format<1 || format>3)throw new InvalidDataException();var v=new StationView{world=Token(r)};
+                    int format=r.ReadInt32();if(format<1 || format>4)throw new InvalidDataException();var v=new StationView{world=Token(r)};
                     v.boxes=new BoxView[Size(r,4096)];
                     for(int j=0;j<v.boxes.Length;j++){
                         var b=new BoxView{id=Token(r),pos=Point(r),rot=Rotation(r),tech=r.ReadInt32(),capacity=Size(r,4096)};
                         if(format>=2){b.raw=r.ReadString();b.parent=r.ReadString();Guid uid;if(b.raw!="" && (!Guid.TryParse(b.raw,out uid)||CargoStore.Id(b.raw)!=b.id||!CargoStore.Identifier(b.parent)))throw new InvalidDataException();}
+                        if(format>=4)b.fabricator=r.ReadBoolean();
                         if(b.tech!=0 && b.tech!=(int)TechType.Locker && b.tech!=(int)TechType.SmallLocker)throw new InvalidDataException();v.boxes[j]=b;
                     }
                     if(format>=2){v.removed=new string[Size(r,65536)];for(int j=0;j<v.removed.Length;j++){Guid uid;v.removed[j]=r.ReadString();if(!Guid.TryParse(v.removed[j],out uid))throw new InvalidDataException();}}
@@ -83,7 +85,7 @@ namespace BelowZeroDive
                         p.links=r.ReadBytes((int)cells);p.glass=Array.ConvertAll(r.ReadBytes((int)cells),b=>b!=0);
                         if(!p.Valid())throw new InvalidDataException();v.bases[j]=p;
                     }
-                    if(format==3){
+                    if(format>=3){
                         v.utilities=new HabitatState[Size(r,256)];for(int j=0;j<v.utilities.Length;j++){
                             var u=new HabitatState{id=Token(r),power=Number(r),capacity=Number(r),online=r.ReadBoolean(),status=r.ReadInt32(),water=new float[Size(r,4096)]};
                             if(!Enum.IsDefined(typeof(PowerSystem.Status),u.status))throw new InvalidDataException();

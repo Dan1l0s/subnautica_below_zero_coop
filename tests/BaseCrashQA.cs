@@ -8,6 +8,45 @@ using BelowZeroDive;
 
 public partial class PairQA
 {
+    IEnumerator LockerCraftTest(){
+        Base b=null;
+        if(role=="host"){
+            yield return CreateHabitat(created=>b=created);
+            foreach(var type in new[]{TechType.SmallLocker,TechType.Fabricator}){
+                var asset=CraftData.GetPrefabForTechTypeAsync(type,false);yield return asset;
+                var obj=Instantiate(asset.GetResult(),b.GetComponent<SubRoot>().modulesRoot,false);
+                obj.transform.position=b.GetComponent<SubRoot>().modulesRoot.position+Vector3.right*(type==TechType.SmallLocker?1:2);
+                var c=obj.GetComponent<Constructable>();c._constructed=false;c.constructedAmount=1;c.SetIsInside(true);c.SetState(true,true);
+                if(type==TechType.SmallLocker){
+                    var quartz=CraftData.GetPrefabForTechTypeAsync(TechType.Quartz,false);yield return quartz;
+                    for(int i=0;i<2;i++){
+                        var item=CraftData.InstantiateFromPrefab(quartz.GetResult(),TechType.Quartz,true).GetComponent<Pickupable>();
+                        item.Pickup(false);obj.GetComponentInChildren<StorageContainer>(true).container.AddItem(item);
+                    }
+                }
+            }
+            var source=new GameObject("QA fabricator supply").AddComponent<PowerSource>();source.transform.SetParent(b.transform,false);
+            source.maxPower=135;source.power=90;var relay=b.GetComponent<PowerRelay>();relay.AddInboundPower(source);
+            KnownTech.Add(TechType.Glass,false,false);
+            while(!relay.IsPowered())yield return null;
+            Signal("fabricator-ready");while(!Has("guest-made-glass"))yield return null;
+            if(Math.Abs(relay.GetPower()-85)>.1)throw new Exception("Wrong fabricator energy charge: "+relay.GetPower());
+        }else{
+            while(!Has("fabricator-ready") || View()==null || View().items.Count(i=>i.kind=="Quartz")!=2)yield return null;
+            var box=View().boxes.Single(v=>v.tech==(int)TechType.SmallLocker);
+            Player.main.SetPosition(box.pos+Vector3.up);
+            yield return new WaitForSecondsRealtime(1);
+            var inputs=string.Join(":",View().items.Where(i=>i.owner=="B"+box.id).OrderBy(i=>i.id,StringComparer.Ordinal).Select(i=>i.id+"."+i.version).ToArray());
+            var request=AccessTools.Method(typeof(SharedStation),"Request");
+            var args=new object[]{box.id,CargoStore.Id(View().world+"|"+box.id+"|Glass|"+inputs),0,"craft:Glass:"+inputs};
+            request.Invoke(SharedStation.Active,args);
+            while(!View().items.Any(i=>i.kind=="Glass"))yield return null;
+            request.Invoke(SharedStation.Active,args);yield return new WaitForSecondsRealtime(3);
+            if(View().items.Count(i=>i.owner=="B"+box.id)!=1 || View().items.Single(i=>i.owner=="B"+box.id).kind!="Glass")
+                throw new Exception("Crafted output or source materials diverged");
+            Signal("guest-made-glass");
+        }
+    }
     IEnumerator CheckBaseUtilities(Base habitat){
         var relay=habitat.GetComponent<PowerRelay>();var flood=habitat.GetComponent<BaseFloodSim>();
         if(!relay||!flood)throw new Exception("Base has no native relay or flood simulator");

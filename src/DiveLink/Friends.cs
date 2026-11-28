@@ -120,7 +120,10 @@ namespace BelowZeroDive
         void Request(string target,string id,int version,string action){
             string req=string.Join(",",new[]{Guid.NewGuid().ToString("N"),view.world,target,id,version.ToString(),action});
             if(store==null)command=req;
-            else Process(player,req,Player.main.transform.position);
+            else{
+                Process(player,req,Player.main.transform.position);
+                if(action.StartsWith("craft:",StringComparison.Ordinal))status=response.EndsWith(",ok")?"Изготовлено. Результат в шкафу.":"Проверьте питание изготовителя и материалы в шкафу.";
+            }
         }
         public bool ShowsPanel {get{return panel;}}
         bool Pick(Vector3 center,float radius,Camera camera,ref float best){
@@ -196,6 +199,7 @@ namespace BelowZeroDive
                         GUILayout.BeginVertical(GUILayout.Width(width*.46f));try{GUILayout.Label("Положить из рюкзака");Contents(Bag(player),true);}finally{GUILayout.EndVertical();}
                         GUILayout.BeginVertical();try{GUILayout.Label("Забрать");Contents(friend?Bag(focus):Box(focus),false);}finally{GUILayout.EndVertical();}
                     }finally{GUILayout.EndHorizontal();}
+                    if(!friend)DrawRecipes(focus);
                 }finally{GUI.enabled=true;GUILayout.EndScrollView();}
                 if(store==null && command=="." && !friend){
                     var retry=escrow.Offers.Values.FirstOrDefault(o=>!o.Done && o.World==view.world);

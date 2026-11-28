@@ -117,7 +117,7 @@ namespace BelowZeroDive
                 var box=new BoxView{id=id,pos=anchor.position,rot=anchor.rotation,tech=locker?(int)c.techType:0,capacity=Math.Max(1,s.width*s.height)};
                 if(locker){
                     var parent=c.GetComponentInParent<Base>();
-                    if(parent){box.raw=c.GetComponent<UniqueIdentifier>().Id;box.parent=Identity(parent);}
+                    if(parent){box.raw=c.GetComponent<UniqueIdentifier>().Id;box.parent=Identity(parent);box.fabricator=CanUseFabricator(parent,s);}
                     if(Construction.Active!=null && Construction.Active.IsRemoved(id))continue;
                 }
                 nearby[id]=box;local[id]=s;bool enabled=true;
@@ -139,7 +139,7 @@ namespace BelowZeroDive
                 var p=FloorPlan.Read(b,id);if(p!=null){plans.Add(p);utilities.Add(HabitatState.Read(id,b));}
             }
             view=new StationView{world=store.World,utilities=utilities.ToArray(),removed=Construction.Active==null?null:Construction.Active.RemovedIds(),boxes=shared.OrderBy(b=>b.id).ToArray(),bases=plans.OrderBy(b=>b.id).ToArray(),
-                items=store.Items.OrderBy(i=>i.Id).Select(i=>new ItemView{id=i.Id,kind=i.Kind,version=i.Version,owner=i.Owner}).ToArray()};
+                items=store.Items.Where(i=>i.Owner[0]!='C').OrderBy(i=>i.Id).Select(i=>new ItemView{id=i.Id,kind=i.Kind,version=i.Version,owner=i.Owner}).ToArray()};
             packed=view.Pack();
         }
         public string Outgoing(){
@@ -164,7 +164,8 @@ namespace BelowZeroDive
                     commandAck=f[2];
                     stream.Receive(f[0],bytes=>{var next=StationView.Unpack(bytes);if(view!=null&&next.world!=view.world)command=".";view=next;if(Construction.Active!=null){Construction.Active.ReceivePlans(view);mirrors.Update(new StationView{world=view.world,boxes=view.boxes,bases=new FloorPlan[0]});}else mirrors.Update(view);});
                     if(command!="."&&f[1].StartsWith(command.Split(',')[0]+",",StringComparison.Ordinal)){
-                        status=f[1].EndsWith(",ok")?"Перенос записан.":"Предмет уже перемещён или шкаф недоступен.";
+                        bool crafting=command.IndexOf(",craft:",StringComparison.Ordinal)>=0;
+                        status=crafting?(f[1].EndsWith(",ok")?"Изготовлено. Результат в шкафу.":"Проверьте питание изготовителя и материалы в шкафу."):f[1].EndsWith(",ok")?"Перенос записан.":"Предмет уже перемещён или шкаф недоступен.";
                         if(sending!=null && f[1].EndsWith(",ok"))escrow.Confirm(sending);
                         sending=null;command=".";
                     }
@@ -180,6 +181,10 @@ namespace BelowZeroDive
             BoxView box;
             if(!nearby.TryGetValue(f[2],out box)||!store.Shared(box.id)||(pos-BoxPosition(box)).sqrMagnitude>25)return;
             if(Construction.Active!=null && Construction.Active.IsRemoved(box.id))return;
+            if(f[5].StartsWith("craft:",StringComparison.Ordinal)){
+                if(CraftFromLocker(box,f[3],f[5].Substring(6))){response=f[0]+",ok";scanAt=0;}
+                return;
+            }
             if(f[5]=="dismantle"){
                 StorageContainer bin;
                 if(local.TryGetValue(box.id,out bin) && bin && Count(Box(box.id))==0 && Construction.Active!=null &&

@@ -69,6 +69,17 @@ class Tests {
     using(var db=new CargoStore(root)){Check(!db.Move(token,"Salt","-",box,0) && db.Find(token).Version==1,"guest reconnect after lost deposit acknowledgement: exactly one import");}
     guest.Confirm(guest.Offers[token]);guest=new GuestEscrow(guestDir);
     Check(guest.Offers[token].Done && guest.Offers.Count==1,"guest receipt survives restart");
+    string craftRoot=Path.Combine(root,"craft");string second=CargoStore.Id("second"),order=CargoStore.Id("recipe");
+    using(var db=new CargoStore(craftRoot)){
+        db.Move(item,"Quartz","-",box,0);db.Move(second,"Quartz","-",box,0);
+        string ingredients=item+".1:"+second+".1";int energy=10;
+        Check(db.Recipe(order,box,"Glass",1,ingredients,()=>{energy-=5;return true;}),"recipe commits inputs and output");
+        Check(!db.Recipe(order,box,"Glass",1,ingredients,()=>{energy-=5;return true;}) && energy==5,"replayed recipe charges once");
+    }
+    using(var db=new CargoStore(craftRoot)){
+        Check(db.Items.Count(i=>i.Owner==box && i.Kind=="Glass")==1 && db.Find(item).Owner=="C"+order &&
+            !db.Move(second,"Quartz",box,p2,1),"recipe survives rollback with both source IDs retired");
+    }
     File.AppendAllText(Directory.GetFiles(root,"*.txn")[0],"damage");
     bool blocked=false;try{using(var db=new CargoStore(root)){} }catch(InvalidDataException){blocked=true;}
     Check(blocked,"corrupt committed history fails closed");
