@@ -62,9 +62,9 @@ namespace BelowZeroDive
             var fields=Backpack().OrderBy(p=>p.Key).Select(p=>p.Key+"="+NativeParcel.Preview(p.Value));
             inventoryBytes=Encoding.ASCII.GetBytes("-"+string.Join(",",fields.ToArray()));
         }
-        public string FriendOut(){return inventoryStream.Request+"^"+inventoryStream.Serve(inventoryAck,()=>inventoryBytes)+"^"+wanted+"^"+(store==null && Fleet.Active!=null?Fleet.Active.Arrival():"-")+"^"+BagOut();}
+        public string FriendOut(){return inventoryStream.Request+"^"+inventoryStream.Serve(inventoryAck,()=>inventoryBytes)+"^"+wanted+"^"+(store==null && Fleet.Active!=null?Fleet.Active.Arrival():"-")+"^"+BagOut()+"^"+GroundFrame();}
         public void FriendIn(string data){
-            var fields=data.Split('^');if(fields.Length!=6)return;
+            var fields=data.Split('^');if(fields.Length!=7)return;ReadGround(fields[6]);
             try{BagIn(fields[4],fields[5]);}catch(IOException problem){status=problem.Message;}
             if(store!=null && link.RemoteAlive)((DivePlugin)driver).RecordArrival(link.PeerProfile,fields[3]);
             inventoryAck=fields[0];
@@ -137,31 +137,68 @@ namespace BelowZeroDive
             best=along;return true;
         }
         void Interaction(){
+            if(Fleet.Active!=null && Fleet.Active.HasPassengerSeat){
+                look=null;if(Fleet.Active.SeatKey())consumedFrame=Time.frameCount;
+                return;
+            }
             if(Player.main.cinematicModeActive || (uGUI.main && uGUI.main.intro && uGUI.main.intro.showing)){
                 if(panel)Close();look=null;return;
             }
             if(panel){
-                if(Input.GetKeyDown(KeyCode.E)||Input.GetKeyDown(KeyCode.Escape)||
+                if((consumedFrame!=Time.frameCount && Input.GetKeyDown(KeyCode.E))||Input.GetKeyDown(KeyCode.Escape)||
                     (focus==link.PeerProfile && !Together)||(focus!=link.PeerProfile && (view==null||!view.boxes.Any(b=>b.id==focus&&Range(BoxPosition(b))<=25))))Close();
                 return;
             }
             look=null;
-            if(view==null||Camera.main==null||(store==null&&!link.Visible)||Time.timeScale==0||Player.main.GetPDA().isInUse)return;
-            var cam=Camera.main;float best=float.MaxValue;
+            if(view==null||MainCameraControl.main==null||(store==null&&!link.Visible)||Time.timeScale==0||Player.main.GetPDA().isInUse)return;
+            var cam=MainCameraControl.main.GetComponentInChildren<Camera>();if(!cam)cam=Camera.main;if(!cam)return;float best=float.MaxValue;
             foreach(var b in view.boxes)if(b.capacity>0 && Range(BoxPosition(b))<=25 && Pick(BoxPosition(b)+Vector3.up*.55f,.95f,cam,ref best))look=b.id;
-            if(Together && Pick(Point(link.Remote)+Vector3.up*.4f,.75f,cam,ref best))look=link.PeerProfile;
-            if(Fleet.Active!=null && Fleet.Active.SeatKey()){consumedFrame=Time.frameCount;return;}
+            if(Together){
+                var center=Point(link.Remote);
+                foreach(float height in new[]{0f,.8f,-.55f})if(Pick(center+Vector3.up*height,.85f,cam,ref best))look=link.PeerProfile;
+            }
+            if(look==null && Fleet.Active!=null && Fleet.Active.SeatKey()){consumedFrame=Time.frameCount;return;}
             if(look!=null&&Input.GetKeyDown(KeyCode.E))Open(look);
+        }
+        internal bool NativeStorage(StorageContainer storage){
+            var furniture=storage.GetComponentInParent<Constructable>();
+            bool locker=IsLocker(furniture);
+            if(!locker && (storage.containerType!=ItemsContainerType.Default || storage.GetComponent<Recyclotron>() || storage.GetComponentInParent<Pickupable>() || !storage.storageRoot))return true;
+            string id=locker?Identity(furniture):Identity(storage.storageRoot);
+            if(id==null)return true;
+            var boxes=view==null?new BoxView[0]:view.boxes;
+            var box=boxes.FirstOrDefault(b=>b.capacity>0 && b.id==id);
+            if(box==null){
+                var anchor=locker?furniture.transform.position:storage.transform.position;
+                var candidates=boxes.Where(b=>b.capacity>0 && b.tech==(locker?(int)furniture.techType:0) && (BoxPosition(b)-anchor).sqrMagnitude<.09f).Take(2).ToArray();
+                if(candidates.Length==1)box=candidates[0];
+            }
+            if(box==null || fault || (store==null && !link.Visible)){ErrorMessage.AddMessage("Ожидание общего хранилища");scanAt=0;return false;}
+            if(store==null && storage.container!=null && view!=null){
+                foreach(var type in storage.container.GetItemTypes().ToArray()){
+                    var items=storage.container.GetItems(type);
+                    if(items==null)continue;
+                    foreach(var item in items.ToArray()){
+                        var p=item.item;string key=p?Identity(p):null;
+                        if(key==null || Imported(p))continue;
+                        string state=EquipmentState.Capture(p);
+                        if(ItemData.Valid(state))escrow.Reserve(key,view.world,box.id,state);
+                    }
+                }
+                Clean(storage.container,false,"",0);scanAt=0;
+            }
+            Open(box.id);
+            return false;
         }
         void Open(string target){
             if(panel)return;
             consumedFrame=Time.frameCount;
             if(input==null){var go=new GameObject("Dive Link input");input=go.AddComponent<uGUI_InputGroup>();}
-            input.Select(true);focus=target;panel=true;
+            input.Select(true);UWE.Utils.lockCursor=false;Cursor.lockState=CursorLockMode.None;Cursor.visible=true;focus=target;panel=true;
         }
         void Close(){if(panel){consumedFrame=Time.frameCount;if(input!=null)input.Deselect();}panel=false;focus=null;}
         public bool ContextKey {get{return panel||look!=null;}}
-        public bool InteractionKeyHandled {get{return consumedFrame==Time.frameCount || (ContextKey && Input.GetKeyDown(KeyCode.E));}}
+        public bool InteractionKeyHandled {get{return consumedFrame==Time.frameCount || (Fleet.Active!=null && Fleet.Active.HasPassengerSeat && Input.GetKeyDown(KeyCode.E)) || (ContextKey && Input.GetKeyDown(KeyCode.E));}}
         int consumedFrame=-1;
         static string Label(string spec){
             var f=spec.Split('!');string label=Language.main.Get(f[0]);
@@ -219,10 +256,14 @@ namespace BelowZeroDive
 }
 
 namespace BelowZeroDive {
+    [HarmonyPatch(typeof(StorageContainer),"Open")]
+    static class SharedStorageOpen {
+        static bool Prefix(StorageContainer __instance){return SharedStation.Active==null || SharedStation.Active.NativeStorage(__instance);}
+    }
     [HarmonyPatch(typeof(GameInput),"GetButtonDown")]
     static class DiveContextInput {
         static void Postfix(GameInput.Button __0,ref bool __result){
-            if(__result && __0==GameInput.Button.PDA && SharedStation.Active!=null && SharedStation.Active.InteractionKeyHandled)__result=false;
+            if(__result && __0==GameInput.Button.PDA && SharedStation.Active!=null && (SharedStation.Active.InteractionKeyHandled || (Input.GetKeyDown(KeyCode.E) && Expedition.Active!=null && Expedition.Active.HasSceneInput())))__result=false;
         }
     }
 }

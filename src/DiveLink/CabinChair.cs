@@ -12,7 +12,18 @@ namespace BelowZeroDive {
         internal Bench bench;
         internal SeaTruckSegment room;
         static readonly System.Reflection.FieldInfo person=AccessTools.Field(typeof(Bench),"currentPlayer");
-        internal bool Occupied {get{return bench && (Player)person.GetValue(bench);}}
+        static readonly System.Reflection.FieldInfo sitting=AccessTools.Field(typeof(Bench),"isSitting");
+        internal bool Occupied {get{return bench && (Player)person.GetValue(bench) && (bool)sitting.GetValue(bench);}}
+        internal void RestoreControl(Player player){
+            if(!player || !room || !player.IsAlive())return;
+            var center=room.interiorBounds.position;
+            var local=room.transform.InverseTransformPoint(player.transform.position);
+            local.x=center.x;local.z=center.z;local.y=center.y;
+            player.SetPosition(room.transform.TransformPoint(local),room.transform.rotation);
+            MainCameraControl.main.cinematicMode=false;
+            player.playerController.SetEnabled(true);
+            Physics.SyncTransforms();
+        }
         internal void Leave(){
             if(Occupied)AccessTools.Method(typeof(Bench),"ExitSittingMode").Invoke(bench,new object[]{Player.main,false});
         }
@@ -57,11 +68,21 @@ namespace BelowZeroDive {
                 foreach(var craft in list.Values){
                     if(craft.tech!=TechType.SeaTruckSleeperModule || !craft.c)continue;
                     CabinChair seat;
-                    if(chairs.TryGetValue(craft.id,out seat) && seat)continue;
+                    if(chairs.TryGetValue(craft.id,out seat) && seat){
+                        if(seat.room==craft.c && seat.bench){
+                            if(!seat.gameObject.activeSelf)seat.gameObject.SetActive(true);
+                            continue;
+                        }
+                        if(seat==chosen)ReleaseChair();
+                        UnityEngine.Object.Destroy(seat.gameObject);chairs.Remove(craft.id);
+                    }
                     if(placingChairs.Add(craft.id))runner.StartCoroutine(FitChair(craft.id,(SeaTruckSegment)craft.c));
                 }
             }
-            if(!link.Visible || !link.RemoteAlive){chairLease.Clear();otherChair="";}
+            if(!link.Visible || !link.RemoteAlive){
+                chairLease.Clear();otherChair="";
+                if(!host && chosen){ReleaseChair();ErrorMessage.AddMessage("Связь с хостом потеряна. Кресло освобождено.");}
+            }
             if(chosen){
                 if(chosen.Occupied)hadSeat=true;
                 if(!Player.main || !Player.main.IsAlive() || !chosen.room ||
@@ -119,8 +140,11 @@ namespace BelowZeroDive {
                 SitNative(Player.main.GetComponent<GUIHand>());
             }
         }
+        internal bool HasPassengerSeat {get{return chosen && chosen.Occupied;}}
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static bool SeatKeyDown(){return Input.GetKeyDown(KeyCode.E);}
         internal bool SeatKey(){
-            if(!Input.GetKeyDown(KeyCode.E) || !Player.main || Player.main.GetPDA().isInUse || (IngameMenu.main && IngameMenu.main.selected))return false;
+            if(!SeatKeyDown() || !Player.main || Player.main.GetPDA().isInUse || (IngameMenu.main && IngameMenu.main.selected))return false;
             if(chosen && chosen.Occupied){ReleaseChair();return true;}
             var hand=Player.main.GetComponent<GUIHand>();if(!hand)return false;
             var target=(GameObject)aimedAt.GetValue(hand);var seat=target?target.GetComponentInParent<CabinChair>():null;
@@ -132,6 +156,15 @@ namespace BelowZeroDive {
             foreach(var seat in chairs.Values)if(seat)UnityEngine.Object.Destroy(seat.gameObject);
             chairs.Clear();
         }
+    }
+    [HarmonyPatch(typeof(Bench),"ExitSittingMode")]
+    static class SharedSeatExit {
+        static void Prefix(Bench __instance,ref bool __1,out CabinChair __state){
+            __state=__instance.GetComponentInParent<CabinChair>();
+            if(__state && __state.Occupied)__1=true;
+            else __state=null;
+        }
+        static void Postfix(Player __0,CabinChair __state){if(__state)__state.RestoreControl(__0);}
     }
     [HarmonyPatch(typeof(Bench),"OnHandClick")]
     static class SharedSeatClick {

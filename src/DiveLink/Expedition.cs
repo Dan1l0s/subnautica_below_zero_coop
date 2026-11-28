@@ -30,6 +30,7 @@ namespace BelowZeroDive
             this.host=host;this.link=link;this.slot=slot;
         }
         internal void Tick(){
+            SceneTick();
             var manager=SaveLoadManager.main;
             if(manager && !manager.isLoading && !WaitScreen.IsWaiting && SharedStation.Active!=null)
                 Bind(SharedStation.Active.WorldId);
@@ -151,7 +152,7 @@ namespace BelowZeroDive
             return !string.IsNullOrEmpty(trigger.storyGoal) || trigger.GetComponentInParent<PrecursorTechSite>();
         }
         internal void StartedScene(CinematicModeTriggerBase trigger){
-            if(playingPeerScene || world==null || !link.Visible || !StoryScene(trigger))return;
+            if(starting || playingPeerScene || world==null || !link.Visible || !StoryScene(trigger))return;
             PublishScene(SceneKey(trigger));
         }
         void PublishScene(string key){
@@ -200,13 +201,13 @@ namespace BelowZeroDive
             if(dirty && Time.realtimeSinceStartup>=nextWrite)Save();
             if(payload==null)payload=Encoding.ASCII.GetBytes(world+"|"+Values());
             string time=host && DayNightCycle.main?DayNightCycle.main.GetDayScalar().ToString("R",culture):".";
-            return time+"~"+stream.Request+"~"+stream.Serve(ack,()=>payload)+"~"+(Time.realtimeSinceStartup<sceneUntil?scene:".")+"~"+(host?Weather.Frame():".")+"~"+SleepFrame();
+            return time+"~"+stream.Request+"~"+stream.Serve(ack,()=>payload)+"~"+(Time.realtimeSinceStartup<sceneUntil?scene:".")+"~"+(host?Weather.Frame():".")+"~"+SleepFrame()+"~"+ReadyFrame()+"~"+PodFrame();
         }
         internal void In(string data){
             Bind(SharedStation.Active.WorldId);
-            var f=data.Split('~');if(world==null || (f.Length<3 || f.Length>6))return;
+            var f=data.Split('~');if(world==null || (f.Length<3 || f.Length>8))return;
             if(f.Length>=4)ReceiveScene(f[3]);
-            if(f.Length==6)SleepIn(f[5]);
+            if(f.Length>=6)SleepIn(f[5]);if(f.Length>=7)ReadReady(f[6]);if(f.Length==8)ReadPod(f[7]);
             if(!host && f.Length>=5)Weather.Receive(f[4],Player.main && (Player.main.transform.position-new Vector3(link.Remote.X,link.Remote.Y,link.Remote.Z)).sqrMagnitude<22500);
             float phase;
             if(!host && DayNightCycle.main && !DayNightCycle.main.IsInSkipTimeMode() && float.TryParse(f[0],NumberStyles.Float,culture,out phase) &&
@@ -234,6 +235,9 @@ namespace BelowZeroDive
     }
     [HarmonyPatch(typeof(CinematicModeTriggerBase),"StartCinematicMode")]
     static class ExpeditionScene{
+        static bool Prefix(CinematicModeTriggerBase __instance){
+            return Expedition.Active==null || Expedition.Active.AllowNativeScene(__instance);
+        }
         static void Postfix(CinematicModeTriggerBase __instance,bool __result){
             if(__result && Expedition.Active!=null)Expedition.Active.StartedScene(__instance);
         }

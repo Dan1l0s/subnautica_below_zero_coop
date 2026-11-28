@@ -168,7 +168,16 @@ public partial class PairQA {
         Signal(role+"-cube-interactive");
         while(!Has("host-cube-interactive")||!Has("guest-cube-interactive"))yield return null;
         Logger.LogInfo("Cube oxygen="+Player.main.oxygenMgr.GetOxygenAvailable()+" hp="+Player.main.liveMixin.health);
-        if(role=="host")terminal.OnHandClick(Player.main.GetComponent<GUIHand>());
+        if(role=="host"){
+            terminal.OnHandClick(Player.main.GetComponent<GUIHand>());
+            Signal("first-cube-vote");
+        }
+        while(!Has("first-cube-vote"))yield return null;
+        yield return new WaitForSecondsRealtime(1.5f);
+        if(Player.main.cinematicModeActive)throw new Exception("Cube started after only one vote");
+        Signal(role+"-waiting-for-second");
+        while(!Has("host-waiting-for-second") || !Has("guest-waiting-for-second"))yield return null;
+        if(role=="guest")terminal.OnHandClick(Player.main.GetComponent<GUIHand>());
         limit=Time.realtimeSinceStartup+15;
         while(!Player.main.cinematicModeActive && Time.realtimeSinceStartup<limit)yield return null;
         if(!Player.main.cinematicModeActive)throw new Exception("No Sanctuary download cinematic on "+role);

@@ -79,7 +79,7 @@ namespace BelowZeroDive
                 if(!Player.main || (pos-Player.main.transform.position).sqrMagnitude>6400 || !LargeWorldStreamer.main || !LargeWorldStreamer.main.IsReady())continue;
                 string uid=StoneId(pair.Key);UniqueIdentifier old;
                 if(UniqueIdentifier.TryGetIdentifier(uid,out old) && old || !spawningStone.Add(uid))continue;
-                runner.StartCoroutine(SpawnStone(uid,pair.Value,pos+Vector3.up*.3f,key));
+                runner.StartCoroutine(SpawnStone(uid,pair.Value,pos,key));
             }
         }
         IEnumerator SpawnStone(string uid,string mineral,Vector3 position,string key){
@@ -88,9 +88,17 @@ namespace BelowZeroDive
                 var asset=CraftData.GetPrefabForTechTypeAsync(kind,false);yield return asset;
                 UniqueIdentifier old;
                 if(Active!=this || removed.Contains(key) || !asset.GetResult() || UniqueIdentifier.TryGetIdentifier(uid,out old)&&old)yield break;
+                var direction=(Player.main.transform.position-position).normalized;
+                foreach(var axis in new[]{direction,Vector3.up,Vector3.right,Vector3.left,Vector3.forward,Vector3.back,Vector3.down}){
+                    Vector3 outside=position+axis*1.2f;
+                    if(Physics.CheckSphere(outside,.22f,Physics.DefaultRaycastLayers,QueryTriggerInteraction.Ignore))continue;
+                    position=SharedStation.SafeDrop(outside,position+axis*.35f);break;
+                }
                 var obj=UnityEngine.Object.Instantiate(asset.GetResult(),position,Quaternion.identity);
                 obj.GetComponent<UniqueIdentifier>().Id=uid;LargeWorldEntity.Register(obj);
-                var item=obj.GetComponent<Pickupable>();anchors[item]=key;loaded[key]=item;
+                var item=obj.GetComponent<Pickupable>();var body=obj.GetComponent<Rigidbody>();
+                if(body){body.isKinematic=false;body.drag=4;body.useGravity=true;body.collisionDetectionMode=CollisionDetectionMode.ContinuousDynamic;body.WakeUp();}
+                anchors[item]=key;loaded[key]=item;
             }finally{spawningStone.Remove(uid);}
         }
         void DecideRock(string[] f){

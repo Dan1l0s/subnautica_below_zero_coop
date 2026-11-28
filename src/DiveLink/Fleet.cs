@@ -222,10 +222,37 @@ namespace BelowZeroDive
         static bool Inside(SeaTruckSegment segment,Vector3 point){
             return OrientedBounds.Contains(segment.interiorBounds,segment.transform.InverseTransformPoint(point));
         }
+        internal bool CabinAir(SeaTruckSegment segment,ref bool powered){
+            if(host || !segment || !link.Visible)return true;
+            var head=SeaTruckSegment.GetHead(segment);
+            return !head || !head.motor || PowerFor(head.motor,ref powered);
+        }
+        internal bool PilotAir(Player player,ref bool powered){
+            var motor=riding as SeaTruckMotor;
+            return !motor || !player.inSeatruckPilotingChair || player.GetMode()!=Player.Mode.LockedPiloting ||
+                CabinAir(motor.truckSegment,ref powered);
+        }
+        float nextInteriorCheck;
+        internal void LeavingCabin(){nextInteriorCheck=Time.realtimeSinceStartup+2f;}
         void CheckWater(){
             var player=Player.main;
             var interior=player?player.currentInterior as SeaTruckSegment:null;
-            if(!interior || player.GetMode()!=Player.Mode.Normal || player.cinematicModeActive){outsideSince=-1;return;}
+            if(!player || player.GetMode()!=Player.Mode.Normal || player.cinematicModeActive){outsideSince=-1;return;}
+            if(!interior){
+                outsideSince=-1;
+                if(host || !link.Visible || player.currentInterior!=null || Time.realtimeSinceStartup<nextInteriorCheck)return;
+                nextInteriorCheck=Time.realtimeSinceStartup+.25f;
+                foreach(var craft in list.Values){
+                    if(!craft.c || (craft.c.transform.position-player.transform.position).sqrMagnitude>100)continue;
+                    var motor=craft.c as SeaTruckMotor;
+                    var room=motor?motor.truckSegment:craft.c as SeaTruckSegment;
+                    if(room && room.IsWalkable() && Inside(room,player.transform.position)){
+                        var position=player.transform.position;var rotation=player.transform.rotation;
+                        room.Enter(player);PlacePassenger(player,position,rotation);break;
+                    }
+                }
+                return;
+            }
             var head=SeaTruckSegment.GetHead(interior);
             var chain=passengerRooms;head.GetTruckChain(chain);
             Vector3 point=player.transform.position;
@@ -573,6 +600,18 @@ namespace BelowZeroDive
     [HarmonyPatch(typeof(SeaTruckDockingBay),"IDockingBay.EjectDocked")]
     static class SharedDockRelease{
         static bool Prefix(SeaTruckDockingBay __instance){return Fleet.Active==null || Fleet.Active.EjectInput(__instance);}
+    }
+    [HarmonyPatch(typeof(SeaTruckSegment),"Exit")]
+    static class LeaveCabin {
+        static void Prefix(){if(Fleet.Active!=null)Fleet.Active.LeavingCabin();}
+    }
+    [HarmonyPatch(typeof(SeaTruckSegment),"IInteriorSpace.CanBreathe")]
+    static class SharedCabinAir{
+        static bool Prefix(SeaTruckSegment __instance,ref bool __result){return Fleet.Active==null || Fleet.Active.CabinAir(__instance,ref __result);}
+    }
+    [HarmonyPatch(typeof(Player),"CanBreathe")]
+    static class SharedPilotAir{
+        static bool Prefix(Player __instance,ref bool __result){return Fleet.Active==null || Fleet.Active.PilotAir(__instance,ref __result);}
     }
     [HarmonyPatch(typeof(SeaTruckMotor),"IsPowered")]
     static class CabPower{

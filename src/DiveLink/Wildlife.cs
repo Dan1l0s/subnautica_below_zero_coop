@@ -110,7 +110,7 @@ namespace BelowZeroDive
         void Forget(Creature c){
             string id;
             if(hostIds.TryGetValue(c,out id)){hostIds.Remove(c);encounters.Remove(id);}
-            samples.Remove(c);leases.Remove(c);piloted.Remove(c);
+            tracks.Remove(c);samples.Remove(c);leases.Remove(c);piloted.Remove(c);
         }
         static bool Free(Creature c){
             if(!c || !c.isActiveAndEnabled || c.GetComponentInParent<SubRoot>() || c.GetComponentInParent<SeaTruckSegment>() ||
@@ -196,7 +196,25 @@ namespace BelowZeroDive
             if((point-guest).sqrMagnitude>2500 || (point-c.transform.position).sqrMagnitude>400 || Math.Abs(Quaternion.Dot(q,q)-1)>.03f)return;
             c.transform.SetPositionAndRotation(point,q);piloted[c]=Time.realtimeSinceStartup+1.5f;
         }
+        sealed class Track { internal Vector3 point,speed; internal Quaternion rotation; internal float time; }
+        readonly Dictionary<Creature,Track> tracks=new Dictionary<Creature,Track>();
+        internal void Animate(){
+            Worm.Tick();
+            if(host || !link.Visible)return;
+            float now=Time.realtimeSinceStartup,blend=1-Mathf.Exp(-12*Time.unscaledDeltaTime);
+            foreach(var pair in tracks){
+                var c=pair.Key;var t=pair.Value;
+                if(!c || now-t.time>1 || Granted(c))continue;
+                var target=t.point+t.speed*Mathf.Min(.25f,now-t.time);
+                c.transform.SetPositionAndRotation(Vector3.Lerp(c.transform.position,target,blend),Quaternion.Slerp(c.transform.rotation,t.rotation,blend));
+            }
+        }
         internal string Out(){
+            var batch=new List<string>();
+            for(int i=0;i<4;i++){var record=NextAnimal();if(record!="." && !batch.Contains(record))batch.Add(record);}
+            return string.Join("|",batch.ToArray());
+        }
+        string NextAnimal(){
             if(!host||!link.Visible || SharedStation.Active.WorldId==null)return ".";
             Vector3 peer=new Vector3(link.Remote.X,link.Remote.Y,link.Remote.Z);
             if(Time.realtimeSinceStartup>=nextScan){
@@ -227,7 +245,9 @@ namespace BelowZeroDive
                 health.health.ToString("R",culture)+","+(delegateAI?"1":"0");
         }
         internal void In(string data){
-            if(host)return;Cleanup();if(data==".")return;
+            if(host)return;Cleanup();foreach(string record in data.Split('|'))ReadAnimal(record);
+        }
+        void ReadAnimal(string data){if(data==".")return;
             var f=data.Split(',');Guid id;
             if((f.Length!=11 && f.Length!=12) || f[0]!=SharedStation.Active.WorldId || !Guid.TryParseExact(f[1],"D",out id))return;
             var v=new float[8];
@@ -237,7 +257,14 @@ namespace BelowZeroDive
             var creature=Resolve(f[1],f[2],pos);if(!creature)return;
             var health=creature.GetComponent<LiveMixin>();if(!health || !health.IsAlive() || v[7]>health.maxHealth)return;
             bool localAI=f.Length==12 && f[11]=="1" && (pos-Player.main.transform.position).sqrMagnitude<2500;
-            if(!localAI || !Granted(creature))creature.transform.SetPositionAndRotation(pos,rot);
+            if(localAI)tracks.Remove(creature);
+            else{
+                Track track;float now=Time.realtimeSinceStartup;
+                if(!tracks.TryGetValue(creature,out track)){tracks[creature]=track=new Track();track.point=pos;track.time=now;}
+                float dt=now-track.time;
+                track.speed=dt>.025f && dt<1?Vector3.ClampMagnitude((pos-track.point)/dt,12):Vector3.zero;
+                track.point=pos;track.rotation=rot;track.time=now;
+            }
             if(localAI)leases[creature]=Time.realtimeSinceStartup+2.5f;else leases.Remove(creature);
             health.health=v[7];samples[creature]=Time.realtimeSinceStartup;
         }

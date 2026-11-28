@@ -83,6 +83,124 @@ public partial class PairQA {
         var seat=bench.GetComponentInParent<CabinChair>();var fleet=Fleet.Active;
         return "enabled="+bench.enabled+" allowed="+AccessTools.Method(typeof(Bench),"GetCanBeUsedBy").Invoke(bench,new object[]{Player.main})+" water="+Player.main.IsUnderwater()+" room="+Player.main.currentInterior+" id="+AccessTools.Field(typeof(CabinChair),"roomId").GetValue(seat)+" token="+AccessTools.Field(typeof(Fleet),"chairToken").GetValue(fleet)+" ack="+AccessTools.Field(typeof(Fleet),"chairAck").GetValue(fleet)+" sent="+AccessTools.Field(typeof(Fleet),"sitRequested").GetValue(fleet)+" pos="+Player.main.transform.position+" seat="+seat.transform.position;
     }
+    static bool testSeatKey;
+    static void GuestPressedE(ref bool __result){if(testSeatKey){__result=true;testSeatKey=false;}}
+    IEnumerator CabinTrip(){
+        while(!Has("host-ready")||!Has("guest-ready"))yield return null;
+        if(Environment.GetEnvironmentVariable("DIVELINK_QA_SAVED_BUILD")=="1"){
+            var file=Path.Combine(signals,"saved-sleeper");
+            if(role=="host"){
+                float limit=Time.realtimeSinceStartup+20;SeaTruckSegment sleeper=null;
+                while(!sleeper && Time.realtimeSinceStartup<limit){
+                    sleeper=FindObjectsOfType<SeaTruckSegment>().FirstOrDefault(seg=>seg.GetComponentInChildren<Bed>(true));
+                    if(!sleeper)yield return new WaitForSecondsRealtime(.25f);
+                }
+                if(!sleeper)throw new Exception("Saved sleeper module not loaded");
+                File.WriteAllText(file,JsonUtility.ToJson(new BoxView{pos=sleeper.transform.position}));
+            }
+            while(!File.Exists(file))yield return null;
+            var pos=JsonUtility.FromJson<BoxView>(File.ReadAllText(file)).pos;
+            if(role=="guest")ReturnToWater(pos+Vector3.right*4);
+            float deadline=Time.realtimeSinceStartup+30;CabinChair seat=null;
+            while(!seat && Time.realtimeSinceStartup<deadline){
+                seat=FindObjectsOfType<CabinChair>().FirstOrDefault(c=>Vector3.Distance(c.transform.position,pos)<5 && c.GetComponentInChildren<Bench>());
+                if(!seat)yield return new WaitForSecondsRealtime(.25f);
+            }
+            if(!seat)throw new Exception("Saved sleeper is missing its chair on "+role);
+            Signal(role+"-saved-chair");while(!Has("guest-saved-chair") || !Has("host-saved-chair"))yield return null;
+            if(role=="host"){
+                var segment=seat.GetComponentInParent<SeaTruckSegment>();var me=Player.main;
+                if(me.currentInterior==null)segment.Enter(me);
+                me.SetPosition(segment.transform.TransformPoint(segment.interiorBounds.position));
+                yield return new WaitForSecondsRealtime(.7f);
+                var benchInSave=seat.GetComponentInChildren<Bench>();
+                benchInSave.OnHandClick(me.GetComponent<GUIHand>());
+                yield return new WaitForSecondsRealtime(.5f);
+                if(me.GetMode()!=Player.Mode.Sitting)throw new Exception("Host seat in reloaded world did not accept host "+SeatDiagnostics(benchInSave));
+                var press=new Harmony("local.divelink.qa.savedseatexit");
+                var edge=AccessTools.Method(typeof(Fleet),"SeatKeyDown");
+                press.Patch(edge,postfix:new HarmonyMethod(typeof(PairQA),"GuestPressedE"));
+                try{testSeatKey=true;yield return new WaitForSecondsRealtime(1);}
+                finally{testSeatKey=false;press.UnpatchSelf();}
+                if(me.GetMode()!=Player.Mode.Normal || !me.playerController.inputEnabled || me.cinematicModeActive)throw new Exception("Host movement locked after reload and E");
+                Signal("host-saved-chair-exit");
+            }
+            while(!Has("host-saved-chair-exit"))yield return null;
+            Signal(role+"-pass");yield break;
+        }
+        yield return EquipDiveTank();
+        SeaTruckMotor cab=null;if(role=="host")yield return CreateTrain(t=>cab=t);
+        while(!cab){cab=FindObjectsOfType<SeaTruckMotor>().FirstOrDefault(m=>m.truckSegment && m.truckSegment.isMainCab);yield return null;}
+        while(Train(cab).Count!=3)yield return null;
+        var room=Train(cab)[2];
+        Bench bench=null;while(!bench){bench=room.GetComponentInChildren<Bench>();yield return null;}
+        Signal(role+"-seat-present");
+        if(role=="host"){
+            while(!Has("guest-ready-for-host-exit"))yield return null;
+            var plugin=FindObjectOfType<DivePlugin>();AccessTools.Method(typeof(DivePlugin),"StopLink").Invoke(plugin,null);
+            while(!Has("guest-released-offline"))yield return null;
+            Signal("host-pass");yield break;
+        }
+        var player=Player.main;
+        var harmony=new Harmony("local.divelink.qa.cabintrip");
+        var key=AccessTools.Method(typeof(Fleet),"SeatKeyDown");var move=AccessTools.Method(typeof(PlayerMotor),"Update");
+        harmony.Patch(key,postfix:new HarmonyMethod(typeof(PairQA),"GuestPressedE"));
+        harmony.Patch(move,postfix:new HarmonyMethod(typeof(PairQA),"Walk"));
+        try{
+            cab.truckSegment.EnterHatch(player);
+            yield return new WaitForSecondsRealtime(1);
+            player.SetPosition(room.transform.TransformPoint(room.interiorBounds.position));
+            for(int visit=0;visit<2;visit++){
+                yield return new WaitForSecondsRealtime(.8f);
+                bench.OnHandClick(player.GetComponent<GUIHand>());
+                float end=Time.realtimeSinceStartup+9;
+                while(player.GetMode()!=Player.Mode.Sitting && Time.realtimeSinceStartup<end)yield return null;
+                if(player.GetMode()!=Player.Mode.Sitting)throw new Exception("Guest could not sit "+SeatDiagnostics(bench));
+                if(visit==0)testSeatKey=true;else Signal("guest-ready-for-host-exit");
+                end=Time.realtimeSinceStartup+10;
+                while(player.GetMode()!=Player.Mode.Normal && Time.realtimeSinceStartup<end)yield return null;
+                yield return new WaitForSecondsRealtime(.5f);
+                if(player.GetMode()!=Player.Mode.Normal || !player.playerController.inputEnabled || player.cinematicModeActive || FPSInputModule.current.lockMovement)
+                    throw new Exception("Guest controls locked after seat exit "+visit);
+                if(visit==1){Signal("guest-released-offline");break;}
+                Signal("guest-left-with-E");
+                float before=player.oxygenMgr.GetOxygenAvailable();
+                yield return new WaitForSecondsRealtime(8);
+                if(!player.CanBreathe() || player.oxygenMgr.GetOxygenAvailable()<before-.1f)throw new Exception("Guest lost cabin air");
+                foreach(var waypoint in new[]{Train(cab)[1].transform.TransformPoint(Train(cab)[1].interiorBounds.position),cab.truckSegment.enterPosition.position}){
+                    end=Time.realtimeSinceStartup+14;
+                    while(Time.realtimeSinceStartup<end){
+                        var delta=Vector3.ProjectOnPlane(waypoint-player.transform.position,room.transform.up);
+                        if(delta.magnitude<.85f)break;
+                        walkInput=delta.normalized;yield return null;
+                    }
+                    walkInput=Vector3.zero;
+                    if(Vector3.ProjectOnPlane(waypoint-player.transform.position,room.transform.up).magnitude>1)throw new Exception("Guest walk blocked at "+player.transform.position+" goal="+waypoint+" interior="+player.currentInterior);
+                }
+                Signal("guest-walked-to-helm");
+                Wheel(cab);end=Time.realtimeSinceStartup+12;
+                while(!cab.IsPiloted() && Time.realtimeSinceStartup<end)yield return null;
+                if(!cab.IsPiloted())throw new Exception("Guest failed to pilot");
+                before=player.oxygenMgr.GetOxygenAvailable();
+                yield return new WaitForSecondsRealtime(10);
+                if(!player.CanBreathe() || player.oxygenMgr.GetOxygenAvailable()<before-.1f)throw new Exception("Guest lost pilot air");
+                Signal("guest-helm-air");
+                AccessTools.Method(typeof(SeaTruckMotor),"StopPiloting").Invoke(cab,new object[]{false,false,false,false,false,null});
+                end=Time.realtimeSinceStartup+15;
+                while((cab.IsPiloted() || cab.IsBusyAnimating() || player.GetMode()!=Player.Mode.Normal) && Time.realtimeSinceStartup<end)yield return null;
+                if(cab.IsPiloted() || player.GetMode()!=Player.Mode.Normal)throw new Exception("Stuck at helm exit "+player.GetMode());
+                var ocean=cab.transform.position+Vector3.right*9; ocean.y=Mathf.Min(ocean.y,-10);
+                cab.truckSegment.Exit(ocean,true,false,null,player);
+                yield return new WaitForSecondsRealtime(3);
+                before=player.oxygenMgr.GetOxygenAvailable();yield return new WaitForSecondsRealtime(8);
+                if(player.CanBreathe() || player.oxygenMgr.GetOxygenAvailable()>=before)throw new Exception("Guest oxygen remained frozen underwater, oxygen="+before+"/"+player.oxygenMgr.GetOxygenAvailable()+" breath="+player.CanBreathe()+" freeze="+AccessTools.Field(typeof(Player),"freezeStatsCount").GetValue(player)+" mode="+player.GetMode()+" interior="+player.currentInterior+" pos="+player.transform.position+" submerged="+player.IsUnderwater());
+                Signal("guest-water-consumed-oxygen");
+                cab.truckSegment.EnterHatch(player);yield return new WaitForSecondsRealtime(1);
+                player.SetPosition(room.transform.TransformPoint(room.interiorBounds.position));
+            }
+        }finally{walkInput=Vector3.zero;testSeatKey=false;harmony.UnpatchSelf();}
+        Signal("guest-pass");
+    }
     IEnumerator HandlingTrip(){
         while(!Has("host-ready")||!Has("guest-ready"))yield return null;
         SeaTruckMotor cab=null;if(role=="host")yield return CreateTrain(t=>cab=t);
@@ -148,6 +266,11 @@ public partial class PairQA {
                     Physics.SyncTransforms();
                 }
                 yield return new WaitForSecondsRealtime(3);
+                if(!Player.main.CanBreathe())throw new Exception(role+" has no cabin air, pilot="+pilot+" interior="+Player.main.currentInterior);
+                float oxygen=Player.main.oxygenMgr.GetOxygenAvailable();
+                yield return new WaitForSecondsRealtime(4);
+                if(Player.main.oxygenMgr.GetOxygenAvailable()+.1f<oxygen)throw new Exception("Lost oxygen inside powered train "+role);
+                Signal(role+"-breathing-"+driver);
                 Signal(role+"-handling-ready-"+driver);
                 while(!Has("host-handling-ready-"+driver)||!Has("guest-handling-ready-"+driver))yield return null;
                 foreach(var phase in new[]{"right","left","flick"}){

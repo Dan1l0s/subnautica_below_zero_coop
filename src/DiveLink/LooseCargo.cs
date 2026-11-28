@@ -34,6 +34,7 @@ namespace BelowZeroDive
             var p=center?Player.main.playerController.GetPlayerCenterPosition():camera.position+camera.forward;
             var bytes=new Guid(id).ToByteArray();
             p+=new Vector3((bytes[0]/255f-.5f)*.5f,0,(bytes[1]/255f-.5f)*.5f);
+            p=SafeDrop(camera.position,p);
             var owner=DropAt(p);
             try{
                 if(store!=null){
@@ -50,12 +51,16 @@ namespace BelowZeroDive
         bool GroundCommand(string diver,string[] f,int version,Vector3 pos){
             string location=f[2];if(!CargoStore.DropOwner(location))return false;
             var point=DropPosition(location);if(point.sqrMagnitude>100000000)return true;
-            var item=store.Find(f[3]);bool ok=false;
+            var item=store.Find(f[3]);
+            if(item!=null && CargoStore.DropOwner(item.Owner))point=DropPosition(item.Owner);
+            LooseCargo visible;
+            if(loose.TryGetValue(f[3],out visible) && visible)point=visible.transform.position;
+            bool ok=false;
             if(f[5].StartsWith("offer:",StringComparison.Ordinal)){
                 string kind=f[5].Substring(6);
                 ok=item!=null || store.Move(f[3],kind,"-",location,0);
             }else if(f[5]=="take" && item!=null && (point-pos).sqrMagnitude<=36){
-                ok=(item.Owner=="N"+diver && item.Version==version+1) || store.Move(item.Id,item.Kind,location,"N"+diver,version);
+                ok=(item.Owner=="N"+diver && item.Version==version+1) || (CargoStore.DropOwner(item.Owner) && store.Move(item.Id,item.Kind,item.Owner,"N"+diver,item.Version));
             }
             if(ok){response=f[0]+",ok";scanAt=0;}
             return true;
@@ -65,12 +70,47 @@ namespace BelowZeroDive
                 !Inventory.main.container.HasRoomFor(cargo.kind) || command!="." || (!link.Visible && store==null))return;
             Request(cargo.state.owner,cargo.state.id,cargo.state.version,"take");
         }
+        internal static Vector3 SafeDrop(Vector3 origin,Vector3 desired){
+            var direction=desired-origin;RaycastHit hit;
+            if(direction.sqrMagnitude>.001f && Physics.SphereCast(origin,.22f,direction.normalized,out hit,direction.magnitude,Physics.DefaultRaycastLayers,QueryTriggerInteraction.Ignore))
+                return origin+direction.normalized*Mathf.Max(0,hit.distance-.08f);
+            return desired;
+        }
+        int fallingCursor;
+        string GroundFrame(){
+            if(store==null || !link.Visible || loose.Count==0)return ".";
+            var all=loose.Values.Where(c=>c && (c.transform.position-Point(link.Remote)).sqrMagnitude<10000).ToArray();
+            var fields=new List<string>();
+            for(int i=0;i<Math.Min(8,all.Length);i++){
+                var c=all[(fallingCursor+i)%all.Length];
+                fields.Add(c.state.id+","+DropAt(c.transform.position));
+            }
+            if(all.Length>0)fallingCursor=(fallingCursor+fields.Count)%all.Length;
+            return string.Join("|",fields.ToArray());
+        }
+        void ReadGround(string frame){
+            if(store!=null)return;
+            foreach(var record in frame.Split('|')){
+                var f=record.Split(',');LooseCargo c;
+                if(f.Length==2 && CargoStore.DropOwner(f[1]) && loose.TryGetValue(f[0],out c) && c)c.Follow(DropPosition(f[1]));
+            }
+        }
         void UpdateLoose(){
             if(view==null || !Player.main)return;
             var near=new HashSet<string>();
             foreach(var entry in view.items){
                 if(!CargoStore.DropOwner(entry.owner))continue;
                 var p=DropPosition(entry.owner);
+                LooseCargo existing;
+                if(loose.TryGetValue(entry.id,out existing) && existing){
+                    existing.state=entry;
+                    if(store!=null){
+                        var settled=DropAt(existing.transform.position);
+                        if(settled!=entry.owner && (existing.Body.IsSleeping() || (existing.transform.position-p).sqrMagnitude>16))
+                            store.Move(entry.id,entry.kind,entry.owner,settled,entry.version);
+                    }
+                    p=existing.transform.position;
+                }
                 if((p-Player.main.transform.position).sqrMagnitude>6400)continue;
                 near.Add(entry.id);
                 if(!loose.ContainsKey(entry.id) && loadingLoose.Add(entry.id))driver.StartCoroutine(ShowLoose(entry,p));
@@ -89,6 +129,10 @@ namespace BelowZeroDive
                 var cargo=root.AddComponent<LooseCargo>();cargo.state=entry;cargo.kind=tech;
                 cargo.CreateModel(prefab);
                 root.AddComponent<SphereCollider>().radius=.19f;
+                cargo.Body=root.AddComponent<Rigidbody>();
+                cargo.Body.drag=4f;cargo.Body.angularDrag=2f;
+                cargo.Body.collisionDetectionMode=CollisionDetectionMode.ContinuousDynamic;
+                cargo.Body.interpolation=RigidbodyInterpolation.Interpolate;
                 loose.Add(entry.id,cargo);
             }finally{loadingLoose.Remove(entry.id);}
         }
@@ -100,6 +144,17 @@ namespace BelowZeroDive
     }
     public sealed class LooseCargo:HandTarget,IHandTarget
     {
+        internal Rigidbody Body;
+        Vector3 target;
+        float lastPose=-10;
+        internal void Follow(Vector3 position){
+            target=position;lastPose=Time.realtimeSinceStartup;Body.isKinematic=true;
+        }
+        void FixedUpdate(){
+            if(!Body || !Body.isKinematic)return;
+            if(Time.realtimeSinceStartup-lastPose>2){Body.isKinematic=false;return;}
+            Body.MovePosition(Vector3.Lerp(Body.position,target,1-Mathf.Exp(-20*Time.fixedDeltaTime)));
+        }
         internal ItemView state;
         internal TechType kind;
         readonly List<Mesh> baked=new List<Mesh>();

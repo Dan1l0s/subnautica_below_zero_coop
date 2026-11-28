@@ -68,9 +68,56 @@ public partial class PairQA {
         if(wanted==TechType.Battery && Mathf.Abs(bag.GetItems(wanted).First().item.GetComponent<Battery>().charge-37)>.01f)throw new Exception("Rollback changed battery charge");
         Signal(role+"-removal-persisted");
     }
+    IEnumerator ComparePod(){
+        var pod=FindObjectOfType<LifepodDrop>();
+        if(!pod){
+            var request=UWE.PrefabDatabase.GetPrefabAsync("5c6464c0-96e8-45dc-92ba-a68adb32017a");yield return request;
+            GameObject prefab;if(!request.TryGetPrefab(out prefab))throw new Exception("Missing native drop pod");
+            pod=Instantiate(prefab,site+Vector3.left*8,Quaternion.Euler(0,33,0)).GetComponent<LifepodDrop>();
+            pod.dropComplete=true;
+        }
+        while(!pod.dropComplete)yield return null;
+        var exit=pod.GetComponentsInChildren<Transform>(true).FirstOrDefault(t=>t.name.IndexOf("exit",StringComparison.OrdinalIgnoreCase)>=0);
+        if(!exit)throw new Exception("Native pod exit missing");
+        var file=Path.Combine(signals,"pod-exit");
+        if(role=="host")File.WriteAllText(file,JsonUtility.ToJson(new BoxView{pos=exit.position,rot=exit.rotation}));
+        while(!File.Exists(file))yield return null;
+        if(role=="guest"){
+            var tr=pod.transform;
+            tr.SetPositionAndRotation(tr.position+Vector3.right*8,Quaternion.AngleAxis(163,Vector3.up)*tr.rotation);
+            var reference=JsonUtility.FromJson<BoxView>(File.ReadAllText(file));
+            float limit=Time.realtimeSinceStartup+18;
+            while(Time.realtimeSinceStartup<limit && (Vector3.Distance(reference.pos,exit.position)>.02f || Quaternion.Angle(reference.rot,exit.rotation)>.2f))yield return null;
+            if(Vector3.Distance(reference.pos,exit.position)>.02f || Quaternion.Angle(reference.rot,exit.rotation)>.2f)
+                throw new Exception("Native pod exit pose differs: "+exit.name+" "+exit.position+" host "+reference.pos);
+            Signal("guest-verified-pod-exit");
+        }
+        while(!Has("guest-verified-pod-exit"))yield return null;
+    }
+    IEnumerator CompareMinerals(){
+        var point=site+new Vector3(1.4f,.7f,1.5f);
+        var type=role=="host"?TechType.Quartz:TechType.Diamond;
+        var asset=CraftData.GetPrefabForTechTypeAsync(type,false);yield return asset;
+        var obj=Instantiate(asset.GetResult(),point,Quaternion.identity);
+        var rigid=obj.GetComponent<Rigidbody>();if(rigid)rigid.isKinematic=true;
+        Signal(role+"-natural-fixture");
+        while(!Has("host-natural-fixture") || !Has("guest-natural-fixture"))yield return null;
+        if(role=="guest"){
+            float limit=Time.realtimeSinceStartup+35;
+            while(Time.realtimeSinceStartup<limit){
+                if(!obj.activeSelf && FindObjectsOfType<Pickupable>().Any(item=>item.GetTechType()==TechType.Quartz && Vector3.Distance(item.transform.position,point)<.3f))break;
+                yield return new WaitForSecondsRealtime(.25f);
+            }
+            if(obj.activeSelf || !FindObjectsOfType<Pickupable>().Any(item=>item.GetTechType()==TechType.Quartz && Vector3.Distance(item.transform.position,point)<.3f))throw new Exception("Guest mineral population differs from host");
+            Signal("guest-verified-quartz");
+        }
+        while(!Has("guest-verified-quartz"))yield return null;
+    }
     IEnumerator GroundItems(){
         yield return EquipDiveTank();
         while(!Has("host-ready")||!Has("guest-ready"))yield return null;
+        yield return ComparePod();
+        yield return CompareMinerals();
         Player.main.SetPosition(site+(role=="host"?Vector3.right:Vector3.left));
         yield return new WaitForSecondsRealtime(1);
         var kind=role=="host"?TechType.Quartz:TechType.Battery;
@@ -102,7 +149,10 @@ public partial class PairQA {
         MainCameraControl.main.LookAt(target.transform.position);
         Signal(role+"-sees-ground-item");
         while(!Has("host-sees-ground-item")||!Has("guest-sees-ground-item"))yield return null;
-        yield return new WaitForSecondsRealtime(2);
+        yield return new WaitForSecondsRealtime(.6f);
+        if(!target.GetComponent<Rigidbody>())throw new Exception("Loose cargo has no physics body");
+        Player.main.SetPosition(target.transform.position+Vector3.back*.75f);
+        yield return new WaitForSecondsRealtime(.25f);
         target.OnHandClick(Player.main.GetComponent<GUIHand>());
         target.OnHandClick(Player.main.GetComponent<GUIHand>());
         end=Time.realtimeSinceStartup+15;

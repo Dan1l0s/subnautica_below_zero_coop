@@ -42,7 +42,7 @@ if(!$TestsOnly){
     $shared=(Resolve-Path src/Launcher/Files.cs).Path
     $guestFiles=@('GuestSave','GuestInstall','GuestVault')|ForEach-Object {(Resolve-Path "src/DiveLink/$_.cs").Path}
     Compile ($forms+@("/resource:$archive,payload","/out:$launcher",$shared,(Resolve-Path src/Launcher/Launcher.cs).Path)+$guestFiles)
-    $setup=Join-Path (Resolve-Path artifacts) 'DiveLink-Setup-0.14.exe'
+    $setup=Join-Path (Resolve-Path artifacts) 'DiveLink-Setup-0.15.exe'
     Compile ($forms+@("/resource:$launcher,launcher","/out:$setup",$shared,(Resolve-Path src/Launcher/Setup.cs).Path))
 }
 if($CompileTests -or $TestsOnly){

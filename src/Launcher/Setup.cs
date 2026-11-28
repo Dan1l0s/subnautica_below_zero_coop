@@ -17,7 +17,7 @@ internal class Setup
         if(args.Length==2 && args[0]=="--verify-install"){Install(args[1]);return;}
         Application.EnableVisualStyles();
         using(var form=new Form()){
-            form.Text="Установка Dive Link 0.14";form.ClientSize=new Size(490,188);form.StartPosition=FormStartPosition.CenterScreen;
+            form.Text="Установка Dive Link 0.15";form.ClientSize=new Size(490,188);form.StartPosition=FormStartPosition.CenterScreen;
             form.Font=new Font("Segoe UI",10);form.FormBorderStyle=FormBorderStyle.FixedDialog;form.MaximizeBox=false;
             var label=new Label(){Text="Лаунчер для Subnautica: Below Zero. Все компоненты мода входят в установщик.\n\nПапка: "+Files.Home,Left=18,Top=16,Width=450,Height=100};
             var install=new Button(){Text="Установить и открыть",Left=230,Top=124,Width=237,Height=42};

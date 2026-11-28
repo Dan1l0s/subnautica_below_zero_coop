@@ -39,8 +39,8 @@ namespace BelowZeroDive
                 foreach(string line in ledger.Entries) removed.Add(line.Split('|')[0]);
             }
             OpenRocks(slot);OpenGarden(slot);
-            link.Outgoing=()=>Outgoing()+"~"+RockFrame()+"~"+GardenFrame();
-            link.Incoming=data=>{var frames=data.Split('~');Incoming(frames[0]);if(frames.Length>=2)ReadRockFrame(frames[1]);if(frames.Length==3)GardenIn(frames[2]);};
+            link.Outgoing=()=>Outgoing()+"~"+RockFrame()+"~"+GardenFrame()+"~"+PopulationOut();
+            link.Incoming=data=>{var frames=data.Split('~');Incoming(frames[0]);if(frames.Length>=2)ReadRockFrame(frames[1]);if(frames.Length>=3)GardenIn(frames[2]);if(frames.Length==4)PopulationIn(frames[3]);};
         }
         static readonly HashSet<TechType> minerals=new HashSet<TechType>(Array.ConvertAll(HarvestLedger.Minerals,
             name=>(TechType)Enum.Parse(typeof(TechType),name)));
@@ -83,7 +83,7 @@ namespace BelowZeroDive
                 loaded[key]=p;
                 if(removed.Contains(key) && p!=pending) p.gameObject.SetActive(false);
             }
-            var previous=anchors;anchors=nextAnchors;nextAnchors=previous;
+            var previous=anchors;anchors=nextAnchors;nextAnchors=previous;ScanPopulation();
         }
         void Hide(string key)
         {
