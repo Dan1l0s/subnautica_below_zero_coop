@@ -1,7 +1,7 @@
 param([Parameter(Mandatory)][string]$GameDirectory,[switch]$Pair,[switch]$Soak,[switch]$FurnitureAudit,[switch]$BayAudit,[switch]$FleetBuilds,[switch]$OtherVehicles,[switch]$Recovery,[switch]$BaseRecovery,[switch]$Expedition,[switch]$Catalog,[switch]$ExistingBuild,[switch]$LinkNoise,[switch]$Visible,[switch]$Record,[switch]$Fruit,[switch]$GroundItems,[switch]$Bed,[switch]$Respawn,[switch]$Transfer,[switch]$Architect,[switch]$Research,[switch]$Journey,[switch]$Landing,[switch]$Trail,[switch]$Traverse,[switch]$Predator,[switch]$Sanctuary,[switch]$Outcrop,[int]$TimeoutSeconds=150)
 $ErrorActionPreference='Stop'
 if($FurnitureAudit -or $BayAudit -or $FleetBuilds){$Pair=$true}
-if($Soak){$Pair=$true;if(!$PSBoundParameters.ContainsKey('TimeoutSeconds')){$TimeoutSeconds=1200}}
+if($Soak){$Pair=$true;$Landing=$true;if(!$PSBoundParameters.ContainsKey('TimeoutSeconds')){$TimeoutSeconds=1200}}
 if($Transfer){$Architect=$true}
 if($Record -or $Fruit -or $GroundItems -or $Bed -or $Respawn -or $Architect -or $Research -or $Journey -or $Landing -or $Trail -or $Traverse -or $Predator -or $Sanctuary -or $Outcrop){$Pair=$true}
 if($BaseRecovery){$Recovery=$true}

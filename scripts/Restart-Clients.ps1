@@ -1,4 +1,4 @@
-param([string]$TestDir,[array]$Jobs,[string]$Code,[string]$Tag,[int]$Timeout)
+param([string]$TestDir,[array]$Jobs,[string]$Code,[string]$Tag,[int]$Timeout,[switch]$SavedBuild)
 $ErrorActionPreference='Stop'
 $running=@{}
 function Start-Client([string]$Role,[string]$Phase){
@@ -23,6 +23,19 @@ function Wait-Signal([string]$Name){
 }
 try{
     foreach($job in $Jobs){if(!$job.proc.WaitForExit(30000)){throw 'Clean quit timed out'}}
+    if($SavedBuild){
+        foreach($signal in 'saved-cabin-uid','host-loaded-saved-slot','guest-loaded-saved-slot','host-saved-train-pass','guest-saved-train-pass'){
+            $previous=Join-Path $TestDir $signal
+            if(Test-Path -LiteralPath $previous){Remove-Item -LiteralPath $previous}
+        }
+        $env:DIVELINK_QA_SAVED_BUILD='1'
+        Start-Client host saved-build
+        Wait-Signal host-loaded-saved-slot
+        Start-Client guest saved-build
+        Wait-Signal host-saved-train-pass
+        Wait-Signal guest-saved-train-pass
+        return
+    }
     Start-Client host reload
     Wait-Signal host-reload-berth
     Start-Client guest reload
@@ -48,4 +61,4 @@ try{
     Start-Client host crash
     Wait-Signal host-recovery-pass
     Wait-Signal guest-recovery-pass
-}finally{foreach($p in $running.Values){if(!$p.HasExited){$p.Kill();$p.WaitForExit()}}}
+}finally{Remove-Item Env:DIVELINK_QA_SAVED_BUILD -ErrorAction SilentlyContinue;foreach($p in $running.Values){if(!$p.HasExited){$p.Kill();$p.WaitForExit()}}}

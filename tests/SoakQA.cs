@@ -146,6 +146,36 @@ public partial class PairQA {
         }
         Signal(role+"-pass");
     }
+    IEnumerator SavedGuestBuild(){
+        ReturnToWater(site);
+        Signal(role+"-loaded-saved-slot");
+        while(!Has("host-loaded-saved-slot") || !Has("guest-loaded-saved-slot"))yield return null;
+        if(role=="guest"){
+            var map=Directory.GetFiles(Path.Combine(root,"BepInEx","config","DiveLink"),"*.uid",SearchOption.AllDirectories);
+            if(map.Length!=1)throw new Exception("Expected one commissioned vehicle in this slot");
+            File.WriteAllText(Path.Combine(signals,"saved-cabin-uid"),File.ReadAllText(map[0]));
+        }
+        while(!Has("saved-cabin-uid"))yield return null;
+        var raw=File.ReadAllText(Path.Combine(signals,"saved-cabin-uid"));
+        var fleet=(IDictionary)AccessTools.Field(typeof(Fleet),"list").GetValue(Fleet.Active);
+        float end=Time.realtimeSinceStartup+65;
+        SeaTruckMotor[] cabins;
+        do{
+            cabins=FindObjectsOfType<SeaTruckMotor>().Where(m=>m.truckSegment && m.truckSegment.isMainCab).ToArray();
+            if(cabins.Length==1 && cabins[0].GetComponentInParent<PrefabIdentifier>().Id==raw &&
+                fleet.Contains(CargoStore.Id(raw)) && Train(cabins[0]).Count==3)break;
+            yield return new WaitForSecondsRealtime(.3f);
+        }while(Time.realtimeSinceStartup<end);
+        var seen=FindObjectsOfType<SeaTruckMotor>().Select(m=>m.name+"@"+m.transform.position+" uid="+
+            m.GetComponentInParent<PrefabIdentifier>().Id+" main="+m.truckSegment.isMainCab+
+            " segments="+Train(m).Count).ToArray();
+        File.WriteAllLines(Path.Combine(signals,role+"-saved-motors.txt"),seen);
+        if(cabins.Length!=1 || cabins[0].GetComponentInParent<PrefabIdentifier>().Id!=raw ||
+            !fleet.Contains(CargoStore.Id(raw)) || Train(cabins[0]).Count!=3)
+            throw new Exception("Saved guest-built train "+raw+": "+string.Join(" / ",seen));
+        if(!Story.StoryGoalManager.main.IsAlanOnboard())throw new Exception("Lost AL-AN on slot reload");
+        Signal(role+"-saved-train-pass");
+    }
     IEnumerator SoloStory(){
         var story=Story.StoryGoalManager.main;
         if(role=="guest"){
@@ -203,12 +233,13 @@ public partial class PairQA {
                 if(!net.Visible || !Player.main.IsAlive())throw new Exception("Lost player during survey");
                 if(++lap%40==0)Logger.LogInfo("Survey metres="+travelled+" position="+now+" oxygen="+oxygen);
             }
-            File.WriteAllText(Path.Combine(signals,role+"-survey-metres"),travelled.ToString("F1"));
+            File.WriteAllText(Path.Combine(signals,role+"-"+soakStage+"-metres"),travelled.ToString("F1"));
         }finally{swimInput=Vector3.forward;swimming=false;input.Unpatch(move,HarmonyPatchType.Postfix,input.Id);}
     }
     IEnumerator Soak(){
         while(!Has("host-ready") || !Has("guest-ready"))yield return null;
         var start=Time.realtimeSinceStartup;
+        yield return Stage("landing",Landing());
         ReturnToWater(site);yield return Stage("field",Journey());
         ReturnToWater(site);yield return Stage("solo",SoloStory());
         ReturnToWater(site);yield return Stage("bay",BayAudit());
@@ -216,13 +247,22 @@ public partial class PairQA {
         yield return Stage("construction",role=="host"?Host():Guest());
         site+=Vector3.right*54;
         ReturnToWater(site);yield return Stage("death",SurvivalRespawn());
+        ReturnToWater(new Vector3(45,-1,-75));
+        yield return Stage("coast",Survey(start+465));
+        var surface=Player.main.transform.position;surface.y=Ocean.GetOceanLevel()+2;
+        float until=Time.realtimeSinceStartup+20;
+        while(Player.main.oxygenMgr.GetOxygenAvailable()<Player.main.oxygenMgr.GetOxygenCapacity()*.95f){
+            if(Time.realtimeSinceStartup>until)throw new Exception("Unable to replenish oxygen before dive");
+            Player.main.SetPosition(surface);yield return new WaitForSecondsRealtime(.2f);
+        }
         yield return Stage("scene",Sanctuary());
-        yield return Stage("architect",ArchitectTrip());
+        Player.main.SetPrecursorOutOfWater(false);
         ReturnToWater(new Vector3(45,-1,-75));yield return Stage("patrol",Survey(start+665));
         var shot=new Texture2D(2,2);
         yield return SaveLoadManager.main.SaveToTemporaryStorageAsync(shot);Destroy(shot);
         yield return SaveLoadManager.main.SaveToDeepStorageAsync();
-        if(!Player.main.IsAlive()||!Story.StoryGoalManager.main.IsGoalComplete(Story.StoryGoalManager.main.alanTransferedGoal))throw new Exception("Final player or story state lost");
+        var story=Story.StoryGoalManager.main;
+        if(!Player.main.IsAlive() || !story.IsAlanOnboard())throw new Exception("Final player or story state lost");
         soakStage=null;Signal(role+"-pass");
     }
 }

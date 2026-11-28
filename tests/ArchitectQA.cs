@@ -74,12 +74,13 @@ public partial class PairQA {
                 while(!story.IsGoalComplete(station.closeTankStoryGoal) && Time.realtimeSinceStartup<limit)yield return null;
                 if(!story.IsGoalComplete(station.closeTankStoryGoal))throw new Exception("Assembled parts did not close "+station.closeTankStoryGoal);
                 yield return new WaitForSecondsRealtime(station.tankCloseAnimDuration+1);
+                if(stations.Any(v=>!v || !v.tank))throw new Exception("Fabricators unloaded before closure check at "+Player.main.transform.position+" hp="+Player.main.liveMixin.health);
                 if(stations.Any(v=>Math.Abs(v.tank.localPosition.y-v.tankClosedLocalY)>.1f))throw new Exception("Body tank still open");
             }
             Signal(role+"-fabricated-"+i);
             while(!Has("host-fabricated-"+i)||!Has("guest-fabricated-"+i))yield return null;
         }
-        if(soak || Environment.GetEnvironmentVariable("DIVELINK_QA_TRANSFER")=="1"){
+        if(Environment.GetEnvironmentVariable("DIVELINK_QA_TRANSFER")=="1"){
             var terminal=Resources.FindObjectsOfTypeAll<CinematicModeTriggerBase>().First(v=>v.gameObject.scene.IsValid() && v.storyGoal=="BeginPrecursorNPCTransfer" && (v.transform.position-chamber).sqrMagnitude<16000);
             var printer=Resources.FindObjectsOfTypeAll<StoryHandTarget>().First(v=>v.gameObject.scene.IsValid() && v.goal!=null && v.goal.key=="OnFabricatePrecursorNPC" && (v.transform.position-chamber).sqrMagnitude<16000);
             Player.main.SetPosition(printer.transform.position+printer.transform.forward*1.2f);

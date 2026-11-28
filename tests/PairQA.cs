@@ -122,6 +122,7 @@ public partial class PairQA:BaseUnityPlugin
         if(Environment.GetEnvironmentVariable("DIVELINK_QA_BAY")=="1"){yield return BayAudit();yield break;}
         if(Environment.GetEnvironmentVariable("DIVELINK_QA_FURNITURE")=="1"){yield return FurnitureAudit();yield break;}
         if(Environment.GetEnvironmentVariable("DIVELINK_QA_FLEET_BUILDS")=="1"){yield return GuestFleetBuilds();yield break;}
+        if(Environment.GetEnvironmentVariable("DIVELINK_QA_SAVED_BUILD")=="1"){yield return SavedGuestBuild();yield break;}
         if(soak){yield return Soak();yield break;}
         if(Environment.GetEnvironmentVariable("DIVELINK_QA_TRAIL")=="1"){yield return Trail();yield break;}
         if(Environment.GetEnvironmentVariable("DIVELINK_QA_TRAVERSE")=="1"){yield return Traverse();yield break;}
