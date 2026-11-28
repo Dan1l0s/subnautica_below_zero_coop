@@ -157,6 +157,8 @@ public partial class PairQA
                 if(Math.Abs(source.power-85)>.1f)throw new Exception("Power charge replayed more than once");
                 Signal("host-restored-energy-debit");
             }
+            while(!Story.StoryGoalManager.main.IsAlanOnboard())yield return null;
+            Signal(role+"-restored-story");
             Signal(role+"-removal-persisted");yield break;
         }
         if(phase=="new"){
@@ -221,6 +223,8 @@ public partial class PairQA
         var staleSave=new Texture2D(2,2);yield return SaveLoadManager.main.SaveToTemporaryStorageAsync(staleSave);
         Destroy(staleSave);yield return SaveLoadManager.main.SaveToDeepStorageAsync();Signal(role+"-saved-old-locker");
         while(!Has("host-saved-old-locker") || !Has("guest-saved-old-locker"))yield return null;
+        if(role=="guest")Story.StoryGoalManager.main.OnGoalComplete(Story.StoryGoalManager.main.alanDownloadedGoal);
+        while(!Story.StoryGoalManager.main.IsAlanOnboard())yield return null;
         yield return CraftBeforeCut(habitat,box);
         if(role=="guest"){
             var locker=habitat.GetComponentsInChildren<Constructable>(true).Single(c=>c.techType==TechType.SmallLocker);
