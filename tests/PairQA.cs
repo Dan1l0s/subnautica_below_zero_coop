@@ -164,6 +164,22 @@ public partial class PairQA:BaseUnityPlugin
                 LeaveOther(craft);yield return new WaitForSecondsRealtime(1);
             }
         }
+        var suit=FindObjectOfType<Exosuit>().GetComponent<Dockable>();
+        if(role=="host"){
+            var asset=CraftData.GetPrefabForTechTypeAsync(TechType.SeaTruckDockingModule,false);yield return asset;
+            var obj=Instantiate(asset.GetResult(),site+Vector3.back*15,Quaternion.identity);
+            LargeWorldEntity.Register(obj);yield return null;
+            var bay=obj.GetComponentInChildren<SeaTruckDockingBay>(true);
+            AccessTools.Method(typeof(SeaTruckDockingBay),"Dock").Invoke(bay,new object[]{suit});
+            while(!Has("guest-dock-attached"))yield return null;
+            ((IDockingBay)bay).EjectDocked();
+            while(!Has("guest-dock-released"))yield return null;
+        }else{
+            while(!suit.isDocked || !suit.GetComponentInParent<SeaTruckSegment>())yield return null;
+            Signal("guest-dock-attached");
+            while(suit.isDocked)yield return null;
+            Signal("guest-dock-released");
+        }
         Signal(role+"-pass");
     }
     IEnumerator SharedHarvest(){
