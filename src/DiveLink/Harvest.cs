@@ -8,7 +8,7 @@ namespace BelowZeroDive
 {
     // Both peers address loose resources by species and world position rounded to 10 cm.
     // Distant cells use the nearby guest observation and the same durable claim.
-    public sealed class Harvest
+    public sealed partial class Harvest
     {
         public static Harvest Active;
         readonly DiveLink link;
@@ -27,9 +27,9 @@ namespace BelowZeroDive
         bool deliveryDelayed;
         public string Status { get { return fault.Length>0 ? fault : deliveryDelayed ? "Добыча записана, выдача ожидает доступ к хранилищу." : "Общих находок: "+(ledger==null ? cursor : ledger.Entries.Count); } }
 
-        public Harvest(DiveLink link, bool host, string slot)
+        public Harvest(DiveLink link, bool host, string slot,MonoBehaviour runner)
         {
-            this.link=link;
+            this.link=link;this.runner=runner;
             if(host)
             {
                 if(string.IsNullOrEmpty(slot) || slot!=Path.GetFileName(slot)) throw new IOException("Нужен загруженный слот сохранения.");
@@ -38,7 +38,9 @@ namespace BelowZeroDive
                 foreach(var award in ledger.Recipients)recovery.Enqueue(award);
                 foreach(string line in ledger.Entries) removed.Add(line.Split('|')[0]);
             }
-            link.Outgoing=Outgoing; link.Incoming=Incoming;
+            OpenRocks(slot);
+            link.Outgoing=()=>Outgoing()+"~"+RockFrame();
+            link.Incoming=data=>{var frames=data.Split('~');Incoming(frames[0]);if(frames.Length==2)ReadRockFrame(frames[1]);};
         }
         static readonly HashSet<TechType> minerals=new HashSet<TechType>(Array.ConvertAll(HarvestLedger.Minerals,
             name=>(TechType)Enum.Parse(typeof(TechType),name)));
@@ -50,7 +52,8 @@ namespace BelowZeroDive
         }
         static readonly System.Reflection.FieldInfo InventoryItemField = AccessTools.Field(typeof(Pickupable), "inventoryItem");
         bool Loose(Pickupable p){return p!=null && p.gameObject.activeInHierarchy && InventoryItemField.GetValue(p)==null && !p.attached;}
-        string Key(Pickupable p){string k;return anchors.TryGetValue(p,out k)?k:At(p);}
+        string Key(Pickupable p){string k;if(anchors.TryGetValue(p,out k))return k;
+            var uid=p.GetComponent<UniqueIdentifier>();return uid && dropKeys.TryGetValue(uid.Id,out k)?k:At(p); }
         public void Update()
         {
             if(recovery.Count>0 && SharedStation.Active!=null && Time.realtimeSinceStartup>=retryAwardAt){
@@ -69,6 +72,7 @@ namespace BelowZeroDive
             }
             if(Time.realtimeSinceStartup<scanAt)return;
             scanAt=Time.realtimeSinceStartup+1.5f;
+            ScanRocks();
             nextAnchors.Clear();
             loaded.Clear(); ambiguous.Clear();
             foreach(Pickupable p in UnityEngine.Object.FindObjectsOfType<Pickupable>())
@@ -88,13 +92,13 @@ namespace BelowZeroDive
         }
         bool ReachableResource(string key,Vector3 diver){
             Pickupable item;
-            if(ambiguous.Contains(key))return false;
+            if(ambiguous.Contains(key) || key.StartsWith("Rock",StringComparison.Ordinal) && !dropKeys.ContainsValue(key))return false;
             if(loaded.TryGetValue(key,out item) && Loose(item))return (item.transform.position-diver).sqrMagnitude<=36;
             // Independent Steam slots stream different resource populations. In a distant cell
             // reserve the guest-observed mineral against the same permanent host ledger.
             var f=key.Split(':');
             var point=new Vector3(int.Parse(f[1]),int.Parse(f[2]),int.Parse(f[3]))*.1f;
-            return Player.main && (point-Player.main.transform.position).sqrMagnitude>256*256 &&
+            return Player.main && ((point-Player.main.transform.position).sqrMagnitude>256*256 || dropKeys.ContainsValue(key)) &&
                 (point-diver).sqrMagnitude<=36;
         }
         bool Commit(string key,string id,string recipient)

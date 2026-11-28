@@ -33,7 +33,7 @@ namespace BelowZeroDive
             if(store==null || !CargoStore.Identifier(recipient))return false;
             string id=CargoStore.Id("harvest|"+key);
             if(store.Find(id)!=null)return true;
-            bool ok=store.Move(id,key.Split(':')[0],"-","N"+recipient,0);
+            bool ok=store.Move(id,HarvestLedger.MineralName(key.Split(':')[0]),"-","N"+recipient,0);
             if(ok)scanAt=0;
             return ok;
         }

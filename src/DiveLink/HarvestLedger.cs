@@ -39,10 +39,18 @@ namespace BelowZeroDive
             }
         }
         public static bool ValidTicket(string s) { Guid id; return Guid.TryParseExact(s, "N", out id); }
+        internal static readonly HashSet<string> OutcropTypes=new HashSet<string>(StringComparer.Ordinal){
+            "LimestoneChunk","SandstoneChunk","BasaltChunk","ShaleChunk","ObsidianChunk","CalciumChunk"
+        };
+        public static string MineralName(string token){
+            if(!token.StartsWith("Rock",StringComparison.Ordinal))return token;
+            int dot=token.IndexOf('.');
+            return dot>4 && OutcropTypes.Contains(token.Substring(4,dot-4))?token.Substring(dot+1):"";
+        }
         public static bool ValidKey(string s)
         {
             string[] f = s.Split(':'); int n;
-            if (f.Length != 4 || !minerals.Contains(f[0])) return false;
+            if (f.Length != 4 || !minerals.Contains(MineralName(f[0]))) return false;
             for(int i=1;i<4;i++) if (!int.TryParse(f[i], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out n) || Math.Abs((long)n)>1000000) return false;
             return true;
         }
