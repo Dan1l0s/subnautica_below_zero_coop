@@ -73,7 +73,8 @@ namespace BelowZeroDive
         }
 
         public void Finished(Base b){
-            if(host||Applying||World==null||!b)return;
+            if(Applying||World==null||!b)return;
+            if(host){if(File.Exists(ParentPath(Raw(b))))RememberParent(b);return;}
             string key=BaseKey(b),prior;
             if(!revisions.TryGetValue(key,out prior))prior="-";
             var p=FloorPlan.Read(b,key);if(p==null)return;
@@ -85,7 +86,7 @@ namespace BelowZeroDive
             var parent=c.GetComponentInParent<Base>();if(!parent)return;
             var box=new BoxView{id=Key(c),pos=c.transform.position,rot=c.transform.rotation,tech=(int)c.techType,capacity=64};
             var state=new StationView{world=World,bases=new FloorPlan[0],boxes=new[]{box},items=new ItemView[0]};
-            if(host){Fleet.ReplaceRecord(LockerPath(box.id),Raw(parent)+"|"+Raw(c)+"|"+Convert.ToBase64String(state.Pack()));return;}
+            if(host){RememberParent(parent);Fleet.ReplaceRecord(LockerPath(box.id),Raw(parent)+"|"+Raw(c)+"|"+Convert.ToBase64String(state.Pack()));return;}
             Queue(Raw(c),BaseKey(parent),state);
         }
         public void Tick(string world){
@@ -132,6 +133,7 @@ namespace BelowZeroDive
                     string path=LockerPath(box.id);
                     if(File.Exists(path) && IsRemoved(box.id))yield break;
                     yield return PlaceLocker(f[0],b,box,created=>{
+                        RememberParent(b);
                         Fleet.ReplaceRecord(path,Raw(b)+"|"+f[0]+"|"+f[2]);
                         ok=true;
                     });

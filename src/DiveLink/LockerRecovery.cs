@@ -16,6 +16,18 @@ namespace BelowZeroDive
         bool restoring;
         string LockerPath(string key){return Path.Combine(folder,World,"lockers",key+".build");}
 
+        string ParentPath(string raw){return Path.Combine(folder,World,"parents",CargoStore.Id(raw)+".plan");}
+        void RememberParent(Base habitat){
+            string raw=Raw(habitat);
+            var plan=FloorPlan.Read(habitat,Key(habitat));
+            if(plan==null)return;
+            var image=new StationView{world=World,bases=new[]{plan},boxes=new BoxView[0],items=new ItemView[0]};
+            Fleet.ReplaceRecord(ParentPath(raw),Convert.ToBase64String(image.Pack()));
+        }
+        IEnumerator RestoreParent(LockerRecord child,FloorPlan plan){
+            try{yield return NativeBase(plan,child.parent,created=>{});}
+            finally{restoring=false;nextRestore=Time.realtimeSinceStartup+1;}
+        }
         IEnumerator PlaceLocker(string raw,Base habitat,BoxView box,Action<Constructable> done){
             var asset=CraftData.GetPrefabForTechTypeAsync((TechType)box.tech,false);yield return asset;
             if(closed || !habitat || IsRemoved(box.id) || !asset.GetResult())yield break;
@@ -85,7 +97,13 @@ namespace BelowZeroDive
                 if(IsRemoved(record.box.id))continue;
                 UniqueIdentifier parent;
                 if(!UniqueIdentifier.TryGetIdentifier(record.parent,out parent)||!parent||!parent.GetComponent<Base>()){
-                    lockerRecords.Enqueue(record);continue;
+                                        lockerRecords.Enqueue(record);
+                    string planPath=ParentPath(record.parent);
+                    if(!File.Exists(planPath) || !Player.main || (record.box.pos-Player.main.transform.position).sqrMagnitude>6400)continue;
+                    var image=StationView.Unpack(Convert.FromBase64String(File.ReadAllText(planPath)));
+                    var plan=image.bases.Single();
+                    if(image.world!=World || plan.id!=CargoStore.Id(record.parent))throw new InvalidDataException("Неверная привязка комнаты");
+                    restoring=true;runner.StartCoroutine(RestoreParent(record,plan));return;
                 }
                 restoring=true;runner.StartCoroutine(RestoreLocker(record,parent.GetComponent<Base>()));return;
             }
