@@ -68,6 +68,32 @@ public partial class PairQA
             }
         }
     }
+    IEnumerator HullTest(){
+        var habitat=FindObjectsOfType<Base>().First(b=>b.isPlaced && !b.isGhost && (b.transform.position-site).sqrMagnitude<400);
+        var flood=habitat.GetComponent<BaseFloodSim>();
+        var levels=AccessTools.Field(typeof(BaseFloodSim),"cellWaterLevel");
+        if(role=="host"){
+            var leak=habitat.GetComponentsInChildren<Leakable>(true).First(l=>l.liveMixin && l.GetComponentsInChildren<VFXSubLeakPoint>(true).Length>0);
+            var health=leak.liveMixin;
+            health.TakeDamage(health.maxHealth*.8f,leak.transform.position,DamageType.Normal,null);
+            AccessTools.Method(typeof(Leakable),"UpdateLeakPoints").Invoke(leak,null);
+            if(leak.GetLeakCount()<1)throw new Exception("Hull damage failed to open a native leak");
+            float limit=Time.realtimeSinceStartup+15;
+            while(!((float[])levels.GetValue(flood)).Any(w=>w>.005f)){
+                if(Time.realtimeSinceStartup>limit)throw new Exception("Open leak did not flood a cell");
+                yield return null;
+            }
+            Signal("host-hull-leaking");while(!Has("guest-hull-wet"))yield return null;
+            health.AddHealth(health.maxHealth);AccessTools.Method(typeof(Leakable),"UpdateLeakPoints").Invoke(leak,null);
+            if(leak.GetLeakCount()!=0)throw new Exception("Hull repair did not seal native leaks");
+            Signal("host-hull-repaired");while(!Has("guest-hull-dry"))yield return null;
+        }else{
+            while(!Has("host-hull-leaking") || !((float[])levels.GetValue(flood)).Any(w=>w>.005f))yield return null;
+            Signal("guest-hull-wet");
+            while(!Has("host-hull-repaired") || ((float[])levels.GetValue(flood)).Any(w=>w>.001f))yield return null;
+            Signal("guest-hull-dry");
+        }
+    }
     IEnumerator CheckBaseUtilities(Base habitat){
         var relay=habitat.GetComponent<PowerRelay>();var flood=habitat.GetComponent<BaseFloodSim>();
         if(!relay||!flood)throw new Exception("Base has no native relay or flood simulator");

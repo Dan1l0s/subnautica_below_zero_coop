@@ -74,6 +74,7 @@ public partial class PairQA
             PDAEncyclopedia.Add(page,false,false);KnownTech.Add(second,false,false);
         }
         yield return LockerCraftTest();
+        yield return HullTest();
         yield return WildlifeTest();
         var story=Story.StoryGoalManager.main;
         var location=story.locationGoalTracker.goalData.goals.FirstOrDefault(g=>g!=null && g.goalType==Story.GoalType.Story && !story.IsGoalComplete(g.key));
