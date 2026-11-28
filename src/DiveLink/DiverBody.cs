@@ -78,7 +78,7 @@ namespace BelowZeroDive
             if(f.Length!=3 || !int.TryParse(f[0],out yaw) || !int.TryParse(f[1],out worn) || worn<0 || !Player.main || !Player.main.playerAnimator)return;
             position=new Vector3(point.X,point.Y,point.Z);rotation=Quaternion.Euler(0,yaw,0);
             float distance=(Player.main.transform.position-position).sqrMagnitude;
-            if(distance>180*180 || distance<.5f){Hide();return;}
+            if(Player.main.cinematicModeActive || distance>180*180 || distance<.5f){Hide();return;}
             FindRig(Player.main);if(rig==null || f[2].Length!=((packed.Length+2)/3)*4)return;
             byte[] pose;
             try{pose=Convert.FromBase64String(f[2]);}catch(FormatException){return;}

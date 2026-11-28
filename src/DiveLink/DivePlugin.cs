@@ -49,7 +49,7 @@ namespace BelowZeroDive
         void OnDestroy() { StopLink(); }
         void OnGUI()
         {
-            if (Player.main == null) return;
+            if (Player.main == null || Player.main.cinematicModeActive || (uGUI.main && uGUI.main.intro && uGUI.main.intro.showing)) return;
             if (link != null && link.Visible && Camera.main != null)
             {
                 Position r = link.Remote;
@@ -117,14 +117,19 @@ namespace BelowZeroDive
                 }
                 link = host ? DiveLink.Host(hostCode) : DiveLink.Join(address, code);
                 string slot=StorageSlot();
-                Harvest.Active=new Harvest(link,host,slot);
+                Harvest.Active=new Harvest(link,host,slot,this);
                 var station=new SharedStation(link,host,slot,this);
                 SharedStation.Active=station;var fleet=new Fleet(host,link,this,slot);Fleet.Active=fleet;var builds=new Construction(host,this,link,slot);Construction.Active=builds;
                 var expedition=new Expedition(host,link,slot);Expedition.Active=expedition;
                 var wildlife=new Wildlife(host,link,this);Wildlife.Active=wildlife;
                 body=new DiverBody();
                 var harvestOut=link.Outgoing;var harvestIn=link.Incoming;
-                link.Outgoing=()=>harvestOut()+"#"+station.Outgoing()+"#"+station.FriendOut()+"#"+fleet.Out()+"#"+builds.Out()+"#"+expedition.Out()+"#"+wildlife.Frame()+"#"+body.Pose(link.Remote);
+                link.Outgoing=()=>{
+                    string state=harvestOut()+"#"+station.Outgoing()+"#"+station.FriendOut()+"#"+fleet.Out()+"#"+builds.Out()+"#"+expedition.Out()+"#"+wildlife.Frame();
+                    if(!link.Visible)return state;
+                    string pose=body.Pose(link.Remote);
+                    return state.Length+pose.Length+1<=DiveLink.MaxPayload?state+"#"+pose:state;
+                };
                 link.Incoming=data=>{var f=data.Split('#');if(f.Length>=5 && f.Length<=8){harvestIn(f[0]);station.Incoming(f[1]);station.FriendIn(f[2]);fleet.In(f[3]);builds.In(f[4]);if(f.Length>=6)expedition.In(f[5]);if(f.Length>=7)wildlife.Receive(f[6]);if(f.Length==8)body.Read(f[7],link.Remote);}};
                 hosting = host;
                 error = "";

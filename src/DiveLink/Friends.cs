@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -135,6 +135,9 @@ namespace BelowZeroDive
             best=along;return true;
         }
         void Interaction(){
+            if(Player.main.cinematicModeActive || (uGUI.main && uGUI.main.intro && uGUI.main.intro.showing)){
+                if(panel)Close();look=null;return;
+            }
             if(panel){
                 if(Input.GetKeyDown(KeyCode.E)||Input.GetKeyDown(KeyCode.Escape)||
                     (focus==link.PeerProfile && !Together)||(focus!=link.PeerProfile && (view==null||!view.boxes.Any(b=>b.id==focus&&Range(BoxPosition(b))<=25))))Close();

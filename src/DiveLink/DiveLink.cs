@@ -17,6 +17,7 @@ namespace BelowZeroDive
         static int port = 28546;
         public static int Port {get{return port;}}
         const int PacketSize = 60;
+        public const int MaxPayload = 4096-PacketSize;
         readonly Stopwatch clock = Stopwatch.StartNew();
         readonly bool host;
         readonly byte[] key;
@@ -91,7 +92,7 @@ namespace BelowZeroDive
                     if (err.SocketErrorCode == SocketError.ConnectionReset || err.SocketErrorCode == SocketError.WouldBlock) break;
                     throw;
                 }
-                if (p.Length < PacketSize || p.Length > 4096 || p[0] != 66 || p[1] != 90 || p[2] != 5) continue;
+                if (p.Length < PacketSize || p.Length > PacketSize+MaxPayload || p[0] != 66 || p[1] != 90 || p[2] != 5) continue;
                 if (peer != null && !peer.Equals(sender)) continue;
                 bool valid = true;
                 for (int n = 0; n < key.Length; n++) valid &= p[n + 4] == key[n];

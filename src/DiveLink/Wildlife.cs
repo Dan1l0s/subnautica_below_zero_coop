@@ -160,6 +160,18 @@ namespace BelowZeroDive
             if(host)return !Granted(c) || !piloted.TryGetValue(c,out t) || t<Time.realtimeSinceStartup;
             return Granted(c) || !samples.TryGetValue(c,out t) || Time.realtimeSinceStartup-t>2;
         }
+        internal void CheckBite(MeleeAttack attack){
+            if(host || !link.Visible || !attack.canBitePlayer || !attack.mouth || !Granted(attack.creature))return;
+            var player=Player.main;
+            if(!player || !player.CanBeAttacked() || !attack.CanBite(player.gameObject))return;
+            var jaw=attack.mouth.transform.position;
+            if((jaw-player.transform.position).sqrMagnitude>16)return;
+            foreach(var collider in player.GetComponentsInChildren<Collider>()){
+                if(!collider.enabled || collider.isTrigger || attack.GetTarget(collider)!=player.gameObject)continue;
+                if((collider.ClosestPoint(jaw)-jaw).sqrMagnitude>.04f)continue;
+                attack.OnTouch(collider);return;
+            }
+        }
         string ReportPredator(){
             if(leases.Count==0 || !link.Visible)return ".";
             reportCursor=(reportCursor+1)%leases.Count;
@@ -228,6 +240,10 @@ namespace BelowZeroDive
             if(localAI)leases[creature]=Time.realtimeSinceStartup+2.5f;else leases.Remove(creature);
             health.health=v[7];samples[creature]=Time.realtimeSinceStartup;
         }
+    }
+    [HarmonyPatch(typeof(MeleeAttack),"ManagedUpdate")]
+    static class GuestPredatorContact{
+        static void Postfix(MeleeAttack __instance){if(Wildlife.Active!=null)Wildlife.Active.CheckBite(__instance);}
     }
     [HarmonyPatch(typeof(LiveMixin),"Kill")]
     static class SharedCreatureDeath{

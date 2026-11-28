@@ -97,7 +97,7 @@ namespace BelowZeroDive
                 if(IsRemoved(record.box.id))continue;
                 UniqueIdentifier parent;
                 if(!UniqueIdentifier.TryGetIdentifier(record.parent,out parent)||!parent||!parent.GetComponent<Base>()){
-                                        lockerRecords.Enqueue(record);
+                    lockerRecords.Enqueue(record);
                     string planPath=ParentPath(record.parent);
                     if(!File.Exists(planPath) || !Player.main || (record.box.pos-Player.main.transform.position).sqrMagnitude>6400)continue;
                     var image=StationView.Unpack(Convert.FromBase64String(File.ReadAllText(planPath)));

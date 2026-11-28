@@ -75,9 +75,12 @@ namespace BelowZeroDive
                     if(branch!=null)AddFlags(new[]{branch.triggerIfTrue,branch.triggerIfFalse});
             if(m.itemGoalTracker && m.itemGoalTracker.goalData)AddFlags(m.itemGoalTracker.goalData.goals);
         }
+        static readonly HashSet<string> sanctuaryMilestones=new HashSet<string>(StringComparer.Ordinal){
+            "Log_Cine_MeetAl_P3_MainChamber","Log_Cine_MeetAl_P5_Component","DisableSanctuaryForceField"
+        };
         internal static bool SharedStoryGoal(string goal){
             var manager=Story.StoryGoalManager.main;
-            return manager && !string.IsNullOrEmpty(goal) && (Active!=null && Active.storyFlags.Contains(goal) || goal==manager.alanDownloadedGoal ||
+            return manager && !string.IsNullOrEmpty(goal) && (sanctuaryMilestones.Contains(goal) || Active!=null && Active.storyFlags.Contains(goal) || goal==manager.alanDownloadedGoal ||
                 goal==manager.alanTransferedGoal || goal==(string)alanName.GetValue(manager));
         }
         static bool Valid(string word){
@@ -126,9 +129,24 @@ namespace BelowZeroDive
             return CargoStore.Id(trigger.GetType().Name+"|"+trigger.name+"|"+trigger.storyGoal+"|"+
                 Mathf.RoundToInt(p.x*10)+","+Mathf.RoundToInt(p.y*10)+","+Mathf.RoundToInt(p.z*10));
         }
+        static string TimelineKey(TriggerTimelineOnGoal trigger){
+            var p=trigger.transform.position;
+            return CargoStore.Id("timeline|"+trigger.name+"|"+trigger.goal+"|"+
+                Mathf.RoundToInt(p.x*10)+","+Mathf.RoundToInt(p.y*10)+","+Mathf.RoundToInt(p.z*10));
+        }
+        internal void StartedTimeline(TriggerTimelineOnGoal trigger,string goal){
+            if(playingPeerScene || world==null || !link.Visible || string.IsNullOrEmpty(trigger.goal) ||
+                !Story.StoryGoal.Equals(trigger.goal,goal) || !trigger.director || trigger.director.state!=UnityEngine.Playables.PlayState.Playing)return;
+            PublishScene(TimelineKey(trigger));
+        }
+        static bool StoryScene(CinematicModeTriggerBase trigger){
+            return !string.IsNullOrEmpty(trigger.storyGoal) || trigger.GetComponentInParent<PrecursorTechSite>();
+        }
         internal void StartedScene(CinematicModeTriggerBase trigger){
-            if(playingPeerScene || world==null || !link.Visible || string.IsNullOrEmpty(trigger.storyGoal))return;
-            string key=SceneKey(trigger);
+            if(playingPeerScene || world==null || !link.Visible || !StoryScene(trigger))return;
+            PublishScene(SceneKey(trigger));
+        }
+        void PublishScene(string key){
             lastScene=key;sceneStarted=Time.realtimeSinceStartup;
             scene=key+","+Guid.NewGuid().ToString("N");sceneUntil=sceneStarted+3;
         }
@@ -143,10 +161,22 @@ namespace BelowZeroDive
             var peer=new Vector3(link.Remote.X,link.Remote.Y,link.Remote.Z);
             if((peer-player.transform.position).sqrMagnitude>144)return;
             sceneScan=Time.realtimeSinceStartup+.3f;
+            foreach(var timeline in UnityEngine.Object.FindObjectsOfType<TriggerTimelineOnGoal>()){
+                if(!timeline.isActiveAndEnabled || !timeline.director || string.IsNullOrEmpty(timeline.goal) ||
+                    (timeline.transform.position-player.transform.position).sqrMagnitude>2500 || TimelineKey(timeline)!=f[0])continue;
+                playingPeerScene=true;
+                try{
+                    timeline.NotifyGoalComplete(timeline.goal);
+                    if(timeline.director.state==UnityEngine.Playables.PlayState.Playing){
+                        lastToken=f[1];lastScene=f[0];sceneStarted=Time.realtimeSinceStartup;
+                    }
+                }finally{playingPeerScene=false;}
+                return;
+            }
             foreach(var trigger in UnityEngine.Object.FindObjectsOfType<CinematicModeTriggerBase>()){
-                if(!trigger.isActiveAndEnabled || !trigger.cinematicController || string.IsNullOrEmpty(trigger.storyGoal) ||
+                if(!trigger.isActiveAndEnabled || !trigger.cinematicController || !StoryScene(trigger) ||
                     (trigger.transform.position-player.transform.position).sqrMagnitude>64 || SceneKey(trigger)!=f[0] ||
-                    !Story.StoryGoalManager.main.IsGoalComplete(trigger.storyGoal))continue;
+                    (!string.IsNullOrEmpty(trigger.storyGoal) && !Story.StoryGoalManager.main.IsGoalComplete(trigger.storyGoal)))continue;
                 playingPeerScene=true;
                 try{
                     if((bool)playScene.Invoke(trigger,new object[]{player})){
@@ -186,6 +216,12 @@ namespace BelowZeroDive
         }
     }
 
+    [HarmonyPatch(typeof(TriggerTimelineOnGoal),"NotifyGoalComplete")]
+    static class ExpeditionTimeline{
+        static void Postfix(TriggerTimelineOnGoal __instance,string __0){
+            if(Expedition.Active!=null)Expedition.Active.StartedTimeline(__instance,__0);
+        }
+    }
     [HarmonyPatch(typeof(CinematicModeTriggerBase),"StartCinematicMode")]
     static class ExpeditionScene{
         static void Postfix(CinematicModeTriggerBase __instance,bool __result){

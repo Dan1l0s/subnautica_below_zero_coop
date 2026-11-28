@@ -22,7 +22,7 @@ Expand-Archive -LiteralPath $zip -DestinationPath $payload -Force
 Copy-Item third_party/BepInEx-LICENSE.txt $payload -Force
 New-Item -ItemType Directory -Force "$payload/BepInEx/plugins"|Out-Null
 $core="$payload/BepInEx/core"
-$gameRefs=@('mscorlib','System','System.Core','netstandard','Assembly-CSharp','Assembly-CSharp-firstpass','UnityEngine','UnityEngine.CoreModule','UnityEngine.InputLegacyModule','UnityEngine.IMGUIModule','UnityEngine.JSONSerializeModule','UnityEngine.PhysicsModule','UnityEngine.AssetBundleModule','UnityEngine.AnimationModule','UnityEngine.UI','UnityEngine.UIModule','Unity.Timeline','UnityEngine.ScreenCaptureModule')|ForEach-Object {"/r:$managed/$_.dll"}
+$gameRefs=@('mscorlib','System','System.Core','netstandard','Assembly-CSharp','Assembly-CSharp-firstpass','UnityEngine','UnityEngine.CoreModule','UnityEngine.InputLegacyModule','UnityEngine.IMGUIModule','UnityEngine.JSONSerializeModule','UnityEngine.PhysicsModule','UnityEngine.AssetBundleModule','UnityEngine.AnimationModule','UnityEngine.UI','UnityEngine.UIModule','Unity.Timeline','UnityEngine.ScreenCaptureModule','UnityEngine.DirectorModule','Unity.Addressables','Unity.ResourceManager')|ForEach-Object {"/r:$managed/$_.dll"}
 $gameRefs+=@("/r:$core/BepInEx.dll","/r:$core/0Harmony.dll")
 function Compile([string[]]$Options){
     & $compiler /nologo /codepage:65001 @Options
