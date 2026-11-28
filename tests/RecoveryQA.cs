@@ -24,6 +24,15 @@ public partial class PairQA
             while(!KnownTech.Contains(first) || Math.Abs(DayNightCycle.main.GetDayScalar()-.86f)>.04f)yield return null;
             PDAEncyclopedia.Add(page,false,false);KnownTech.Add(second,false,false);
         }
+        var story=Story.StoryGoalManager.main;
+        if(role=="guest"){
+            story.OnGoalComplete(story.alanDownloadedGoal);
+            while(!story.IsGoalComplete(story.alanTransferedGoal))yield return null;
+            if(story.IsAlanOnboard())throw new Exception("AL-AN remained onboard after transfer");
+        }else{
+            while(!story.IsAlanOnboard())yield return null;
+            story.OnGoalComplete(story.alanTransferedGoal);
+        }
         SeaTruckMotor cab=null;
         if(role=="host")yield return CreateTrain(m=>cab=m);
         while(!cab){cab=FindObjectsOfType<SeaTruckMotor>().FirstOrDefault(m=>m.truckSegment.isMainCab);yield return null;}

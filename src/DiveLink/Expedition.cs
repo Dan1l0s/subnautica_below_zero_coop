@@ -30,11 +30,13 @@ namespace BelowZeroDive
         void Bind(string id){
             if(world==id)return;
             world=null;discoveries.Clear();payload=null;ack=",0";stream=new SnapshotStream();
-            if(!CargoStore.Identifier(id))return;
+            if(!CargoStore.Identifier(id) || Story.StoryGoalManager.main==null)return;
             record=Path.Combine(BepInEx.Paths.ConfigPath,"DiveLink",slot,"expedition",id,host?"host.tech":"guest.tech");
             if(File.Exists(record))foreach(string n in Decode(File.ReadAllText(record)))discoveries.Add(n);
             if(host){
                 foreach(string n in discoveries)Apply(n);
+                foreach(string goal in Story.StoryGoalManager.main.completedGoals)
+                    if(SharedStoryGoal(goal))discoveries.Add("S"+goal);
                 foreach(var tech in KnownTech.GetTech())discoveries.Add(((int)tech).ToString(culture));
                 var pages=PDAEncyclopedia.GetEntries();
                 while(pages.MoveNext()){
@@ -44,8 +46,15 @@ namespace BelowZeroDive
             }
             world=id;
         }
+        static readonly System.Reflection.FieldInfo alanName=AccessTools.Field(typeof(Story.StoryGoalManager),"alanNameGoal");
+        internal static bool SharedStoryGoal(string goal){
+            var manager=Story.StoryGoalManager.main;
+            return manager && !string.IsNullOrEmpty(goal) && (goal==manager.alanDownloadedGoal ||
+                goal==manager.alanTransferedGoal || goal==(string)alanName.GetValue(manager));
+        }
         static bool Valid(string word){
             if(word.Length==0 || word.Length>160)return false;
+            if(word[0]=='S')return SharedStoryGoal(word.Substring(1));
             if(word[0]=='E'){
                 PDAEncyclopedia.EntryData data;
                 return word.IndexOfAny(new[]{',','|','\n','\r'})<0 && PDAEncyclopedia.GetEntryData(word.Substring(1),out data);
@@ -72,7 +81,11 @@ namespace BelowZeroDive
         void Apply(string key){
             applying=true;
             try{
-                if(key[0]=='E'){string page=key.Substring(1);if(!PDAEncyclopedia.ContainsEntry(page))PDAEncyclopedia.Add(page,false,false);}
+                if(key[0]=='S'){
+                    var manager=Story.StoryGoalManager.main;string goal=key.Substring(1);
+                    if(manager && !manager.IsGoalComplete(goal))manager.OnGoalComplete(goal);
+                }
+                else if(key[0]=='E'){string page=key.Substring(1);if(!PDAEncyclopedia.ContainsEntry(page))PDAEncyclopedia.Add(page,false,false);}
                 else{var tech=(TechType)int.Parse(key,culture);if(!KnownTech.Contains(tech))KnownTech.Add(tech,false,false);}
             }
             finally{applying=false;}
@@ -103,6 +116,13 @@ namespace BelowZeroDive
                 }
                 if(changed)Save();
             });
+        }
+    }
+
+    [HarmonyPatch(typeof(Story.StoryGoalManager),"OnGoalComplete")]
+    static class ExpeditionStory{
+        static void Postfix(string __0,bool __result){
+            if(__result && Expedition.Active!=null && Expedition.SharedStoryGoal(__0))Expedition.Active.Discover("S"+__0);
         }
     }
 
