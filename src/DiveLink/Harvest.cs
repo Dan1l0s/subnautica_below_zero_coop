@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Collections.Generic;
 using UnityEngine;
@@ -7,7 +7,7 @@ using HarmonyLib;
 namespace BelowZeroDive
 {
     // Both peers address loose resources by species and world position rounded to 10 cm.
-    // A guest request can only be granted for a matching object loaded by the host.
+    // Distant cells use the nearby guest observation and the same durable claim.
     public sealed class Harvest
     {
         public static Harvest Active;
@@ -21,9 +21,11 @@ namespace BelowZeroDive
         Pickupable pending;
         string requested="", ticket="", reply=".", fault="";
         int cursor, peerCursor;
-        bool granting, confirmed;
-        float scanAt;
-        public string Status { get { return fault.Length>0 ? fault : "Общих находок: "+(ledger==null ? cursor : ledger.Entries.Count); } }
+        bool confirmed;
+        readonly Queue<KeyValuePair<string,string>> recovery=new Queue<KeyValuePair<string,string>>();
+        float scanAt,retryAwardAt;
+        bool deliveryDelayed;
+        public string Status { get { return fault.Length>0 ? fault : deliveryDelayed ? "Добыча записана, выдача ожидает доступ к хранилищу." : "Общих находок: "+(ledger==null ? cursor : ledger.Entries.Count); } }
 
         public Harvest(DiveLink link, bool host, string slot)
         {
@@ -33,6 +35,7 @@ namespace BelowZeroDive
                 if(string.IsNullOrEmpty(slot) || slot!=Path.GetFileName(slot)) throw new IOException("Нужен загруженный слот сохранения.");
                 string path=Path.Combine(BepInEx.Paths.ConfigPath,"DiveLink",slot,"harvest-v1.log");
                 ledger=new HarvestLedger(path);
+                foreach(var award in ledger.Recipients)recovery.Enqueue(award);
                 foreach(string line in ledger.Entries) removed.Add(line.Split('|')[0]);
             }
             link.Outgoing=Outgoing; link.Incoming=Incoming;
@@ -50,19 +53,20 @@ namespace BelowZeroDive
         string Key(Pickupable p){string k;return anchors.TryGetValue(p,out k)?k:At(p);}
         public void Update()
         {
-            if(confirmed && Loose(pending) && Inventory.main!=null && Inventory.main.container.HasRoomFor(pending) &&
-               (Player.main.transform.position-pending.transform.position).sqrMagnitude<=36)
-            {
-                granting=true;
-                try {
-                    if(Inventory.main.Pickup(pending,false))
-                    {
-                        pending=null;confirmed=false;requested="";ticket="";Player.main.PlayGrab();
-                    }
-                }
-                finally {granting=false;}
+            if(recovery.Count>0 && SharedStation.Active!=null && Time.realtimeSinceStartup>=retryAwardAt){
+                var award=recovery.Peek();
+                try{
+                    deliveryDelayed=!SharedStation.Active.AwardHarvest(award.Key,award.Value);
+                    if(!deliveryDelayed)recovery.Dequeue();
+                }catch(IOException){deliveryDelayed=true;}
+                catch(UnauthorizedAccessException){deliveryDelayed=true;}
+                if(deliveryDelayed)retryAwardAt=Time.realtimeSinceStartup+3;
             }
-            if (confirmed && pending==null){confirmed=false;ticket="";requested="";}
+            if(confirmed){
+                var item=pending;pending=null;confirmed=false;Hide(requested);ticket="";requested="";
+                if(item && Loose(item))item.gameObject.SetActive(false);
+                Player.main.PlayGrab();
+            }
             if(Time.realtimeSinceStartup<scanAt)return;
             scanAt=Time.realtimeSinceStartup+1.5f;
             nextAnchors.Clear();
@@ -82,10 +86,25 @@ namespace BelowZeroDive
             removed.Add(key); Pickupable p;
             if(loaded.TryGetValue(key,out p) && Loose(p) && p!=pending) p.gameObject.SetActive(false);
         }
-        bool Commit(string key,string id)
+        bool ReachableResource(string key,Vector3 diver){
+            Pickupable item;
+            if(ambiguous.Contains(key))return false;
+            if(loaded.TryGetValue(key,out item) && Loose(item))return (item.transform.position-diver).sqrMagnitude<=36;
+            // Independent Steam slots stream different resource populations. In a distant cell
+            // reserve the guest-observed mineral against the same permanent host ledger.
+            var f=key.Split(':');
+            var point=new Vector3(int.Parse(f[1]),int.Parse(f[2]),int.Parse(f[3]))*.1f;
+            return Player.main && (point-Player.main.transform.position).sqrMagnitude>256*256 &&
+                (point-diver).sqrMagnitude<=36;
+        }
+        bool Commit(string key,string id,string recipient)
         {
             if(fault.Length>0)return false;
-            try{return ledger.Claim(key,id);}
+            try{
+                if(SharedStation.Active==null || !ledger.Claim(key,id,recipient))return false;
+                recovery.Enqueue(new KeyValuePair<string,string>(key,recipient));
+                return true;
+            }
             catch(IOException){fault="Ошибка журнала: добыча приостановлена.";return false;}
             catch(UnauthorizedAccessException){fault="Нет доступа к журналу: добыча приостановлена.";return false;}
         }
@@ -95,18 +114,20 @@ namespace BelowZeroDive
             result=Inventory.main.Pickup(p,false);
             return true;
         }
-        public bool QueueGuestClick(Pickupable p){if(ledger!=null || !Supported(p))return false; Intercept(p);return true;}
+        public bool QueueClick(Pickupable p){if(!Supported(p))return false; return !Intercept(p);}
         public bool Intercept(Pickupable p)
         {
             if(SharedStation.Active!=null && SharedStation.Active.Imported(p))return false;
-            if(granting || !Supported(p))return true;
+            if(!Supported(p))return true;
             if(!Loose(p) || !Inventory.main.container.HasRoomFor(p))return false;
             string key=Key(p);
             if(removed.Contains(key) || ambiguous.Contains(key))return false;
             if(ledger!=null)
             {
-                if(!Commit(key,Guid.NewGuid().ToString("N")))return false;
-                removed.Add(key); return true;
+                if(Commit(key,Guid.NewGuid().ToString("N"),link.Profile)){
+                    removed.Add(key);p.gameObject.SetActive(false);Player.main.PlayGrab();
+                }
+                return false;
             }
             if(pending==null && link.Visible)
             {
@@ -132,9 +153,8 @@ namespace BelowZeroDive
                 string owner=ledger.Owner(req[0]);
                 if(owner.Length==0)
                 {
-                    Pickupable p; Position r=link.Remote;
-                    if(loaded.TryGetValue(req[0],out p) && Loose(p) && !ambiguous.Contains(req[0]) &&
-                       (p.transform.position-new Vector3(r.X,r.Y,r.Z)).sqrMagnitude<=36 && Commit(req[0],req[1]))
+                    Position r=link.Remote;
+                    if(ReachableResource(req[0],new Vector3(r.X,r.Y,r.Z)) && Commit(req[0],req[1],link.PeerProfile))
                     {owner=req[1];Hide(req[0]);}
                 }
                 reply=req[1]+"|"+(owner==req[1]?"yes":"no");
@@ -188,7 +208,7 @@ namespace BelowZeroDive
         {
             if(Harvest.Active==null || !__0.IsFreeToInteract() || !(bool)Allowed.Invoke(__instance,null))return true;
             // A queued network request is not a full inventory. Bypass the vanilla warning.
-            if(Inventory.main.container.HasRoomFor(__instance) && Harvest.Active.QueueGuestClick(__instance))return false;
+            if(Inventory.main.container.HasRoomFor(__instance) && Harvest.Active.QueueClick(__instance))return false;
             return true;
         }
     }

@@ -29,6 +29,14 @@ namespace BelowZeroDive
             if(!File.Exists(f))CargoStore.Publish(f,slotName);
             boundHere=File.ReadAllText(f)==slotName;bindingWorld=world;
         }
+        internal bool AwardHarvest(string key,string recipient){
+            if(store==null || !CargoStore.Identifier(recipient))return false;
+            string id=CargoStore.Id("harvest|"+key);
+            if(store.Find(id)!=null)return true;
+            bool ok=store.Move(id,key.Split(':')[0],"-","N"+recipient,0);
+            if(ok)scanAt=0;
+            return ok;
+        }
         bool Ready(){
             return SaveLoadManager.main!=null&&!SaveLoadManager.main.isLoading&&!SaveLoadManager.main.isSaving &&
                 Inventory.main!=null&&Inventory.main.container!=null&&StoryGoalManager.main!=null&&StoryGoalManager.main.completedGoals!=null;

@@ -13,17 +13,29 @@ namespace BelowZeroDive
         static readonly HashSet<string> minerals=new HashSet<string>(Minerals,StringComparer.Ordinal);
         public readonly List<string> Entries = new List<string>();
         readonly Dictionary<string,string> owners = new Dictionary<string,string>();
+        public readonly Dictionary<string,string> Recipients=new Dictionary<string,string>();
         readonly string path;
         public HarvestLedger(string path)
         {
             this.path = path;
             if (!File.Exists(path)) return;
+            // An interrupted append has no commit newline. Preserve all earlier grants.
+            using(var file=new FileStream(path,FileMode.Open,FileAccess.ReadWrite,FileShare.Read)){
+                long end=file.Length;
+                while(end>0){
+                    file.Position=end-1;
+                    if(file.ReadByte()==10)break;
+                    end--;
+                }
+                if(end!=file.Length){file.SetLength(end);file.Flush(true);}
+            }
             foreach (string line in File.ReadAllLines(path))
             {
                 string[] f = line.Split('|');
-                if (f.Length != 2 || !ValidKey(f[0]) || !ValidTicket(f[1]) || owners.ContainsKey(f[0]))
+                if ((f.Length != 2 && f.Length != 3) || (f.Length==3 && !ValidTicket(f[2])) || !ValidKey(f[0]) || !ValidTicket(f[1]) || owners.ContainsKey(f[0]))
                     throw new InvalidDataException("Повреждён журнал добычи.");
-                owners.Add(f[0], f[1]); Entries.Add(line);
+                owners.Add(f[0], f[1]); Entries.Add(f[0]+"|"+f[1]);
+                if(f.Length==3)Recipients.Add(f[0],f[2]);
             }
         }
         public static bool ValidTicket(string s) { Guid id; return Guid.TryParseExact(s, "N", out id); }
@@ -35,16 +47,17 @@ namespace BelowZeroDive
             return true;
         }
         public string Owner(string key) { string value; return owners.TryGetValue(key,out value) ? value : ""; }
-        public bool Claim(string key, string ticket)
+        public bool Claim(string key, string ticket,string recipient=null)
         {
-            if (!ValidKey(key) || !ValidTicket(ticket)) return false;
+            if (!ValidKey(key) || !ValidTicket(ticket) || (recipient!=null && !ValidTicket(recipient))) return false;
             if (owners.ContainsKey(key)) return owners[key] == ticket;
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             using (var f = new FileStream(path,FileMode.Append,FileAccess.Write,FileShare.Read))
             {
-                byte[] record = System.Text.Encoding.ASCII.GetBytes(key+"|"+ticket+"\n");
+                byte[] record = System.Text.Encoding.ASCII.GetBytes(key+"|"+ticket+(recipient==null?"":"|"+recipient)+"\n");
                 f.Write(record,0,record.Length); f.Flush(true);
             }
+            if(recipient!=null)Recipients.Add(key,recipient);
             owners.Add(key,ticket); Entries.Add(key+"|"+ticket);
             return true;
         }
