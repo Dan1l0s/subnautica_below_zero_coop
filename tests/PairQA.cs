@@ -172,11 +172,15 @@ public partial class PairQA:BaseUnityPlugin
             var bay=obj.GetComponentInChildren<SeaTruckDockingBay>(true);
             AccessTools.Method(typeof(SeaTruckDockingBay),"Dock").Invoke(bay,new object[]{suit});
             while(!Has("guest-dock-attached"))yield return null;
-            ((IDockingBay)bay).EjectDocked();
+            while(suit.isDocked)yield return null;
             while(!Has("guest-dock-released"))yield return null;
         }else{
             while(!suit.isDocked || !suit.GetComponentInParent<SeaTruckSegment>())yield return null;
+            var bay=suit.GetComponentInParent<SeaTruckSegment>().GetComponentInChildren<SeaTruckDockingBay>(true);
+            Player.main.SetPosition(bay.dockingPosition.position+Vector3.right);
+            yield return new WaitForSecondsRealtime(.8f);
             Signal("guest-dock-attached");
+            ((IDockingBay)bay).EjectDocked();
             while(suit.isDocked)yield return null;
             Signal("guest-dock-released");
         }

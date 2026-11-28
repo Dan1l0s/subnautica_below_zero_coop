@@ -136,6 +136,36 @@ namespace BelowZeroDive
         static readonly System.Reflection.FieldInfo dockedObject=AccessTools.Field(typeof(SeaTruckDockingBay),"dockedObject");
         static readonly Action<SeaTruckDockingBay,Dockable> AttachSuit=(Action<SeaTruckDockingBay,Dockable>)Delegate.CreateDelegate(
             typeof(Action<SeaTruckDockingBay,Dockable>),AccessTools.Method(typeof(SeaTruckDockingBay),"Dock"));
+        bool applyingDock;
+        string dockRequest=".",dockReply=".";
+        internal bool DockInput(SeaTruckDockingBay bay,Dockable target,bool release){
+            if(host || applyingDock)return true;
+            var module=list.Values.FirstOrDefault(v=>v.c==bay.truckSegment);
+            if(module==null)return true;
+            var suit=target?target.GetComponentInChildren<Exosuit>():null;
+            var vehicle=list.Values.FirstOrDefault(v=>v.c && v.c==suit);
+            if(link.Visible && dockRequest=="." && vehicle!=null && (release || riding==suit))
+                dockRequest=Guid.NewGuid().ToString("N")+","+module.id+","+vehicle.id+","+(release?"out":"in");
+            return false;
+        }
+        internal bool EjectInput(SeaTruckDockingBay bay){return DockInput(bay,(Dockable)dockedObject.GetValue(bay),true);}
+        void DockCommand(string packet){
+            var f=packet.Split(',');Craft module,vehicle;
+            if(f.Length!=4 || !CargoStore.Identifier(f[0]) || f[0]==dockReply)return;
+            dockReply=f[0];
+            if(!list.TryGetValue(f[1],out module)||module.tech!=TechType.SeaTruckDockingModule||!module.c||
+                !list.TryGetValue(f[2],out vehicle)||vehicle.tech!=TechType.Exosuit||!vehicle.c)return;
+            var bay=module.c.GetComponentInChildren<SeaTruckDockingBay>(true);var suit=vehicle.c.GetComponent<Dockable>();
+            if(!bay||!suit)return;
+            var pos=new Vector3(link.Remote.X,link.Remote.Y,link.Remote.Z);
+            if((pos-bay.dockingPosition.position).sqrMagnitude>144)return;
+            var previous=(Dockable)dockedObject.GetValue(bay);
+            if(f[3]=="out" && previous==suit)((IDockingBay)bay).EjectDocked();
+            if(f[3]=="in" && !previous && !suit.isDocked && vehicle.helm.Owns(link.PeerProfile,vehicle.helm.Nonce,Now) &&
+                (suit.transform.position-bay.dockingPosition.position).sqrMagnitude<100){
+                Freeze(vehicle,false);AttachSuit(bay,suit);vehicle.helm.Clear();
+            }
+        }
         void ApplyDocks(){
             foreach(var pair in dockedSuits){
                 Craft module,suit;
@@ -149,8 +179,11 @@ namespace BelowZeroDive
                     target=suit.c.GetComponent<Dockable>();if(!target)continue;
                 }
                 if(target==previous)continue;
-                if(previous)((IDockingBay)bay).EjectDocked();
-                if(target && !target.isDocked)AttachSuit(bay,target);
+                applyingDock=true;
+                try{
+                    if(previous)((IDockingBay)bay).EjectDocked();
+                    if(target && !target.isDocked)AttachSuit(bay,target);
+                }finally{applyingDock=false;}
             }
         }
         void ConnectModules(){
@@ -366,13 +399,14 @@ namespace BelowZeroDive
                 if(nextScan==0)return ".";
                 var pilot=list.Values.FirstOrDefault(v=>v.c is SeaTruckMotor && v.c && Occupied(v.c));
                 string motion=pilot==null?".":pilot.id+","+Pose(pilot.c.transform);
-                return catalog.Serve(remoteAck,()=>catalogBytes)+"~"+answer+"~"+motion;
+                return catalog.Serve(remoteAck,()=>catalogBytes)+"~"+answer+"~"+motion+"~"+dockReply;
             }
-            return catalog.Request+"~"+asked+"~"+nonce+"~"+(riding?Pose(riding.transform):".")+"~"+F(thrustSeconds);
+            return catalog.Request+"~"+asked+"~"+nonce+"~"+(riding?Pose(riding.transform):".")+"~"+F(thrustSeconds)+"~"+dockRequest;
         }
         public void In(string data){
             if(world==null||data==".")return;var f=data.Split('~');
-            if(host && (f.Length==4 || f.Length==5)){
+            if(host && f.Length>=4 && f.Length<=6){
+                if(f.Length==6)DockCommand(f[5]);
                 remoteAck=f[0];answer=".";Craft v;
                 if(f[1]=="" && f[2]==""){
                     foreach(var craft in list.Values)if(craft.helm.Driver==link.PeerProfile){craft.helm.Clear();Freeze(craft,false);}
@@ -385,7 +419,7 @@ namespace BelowZeroDive
                 if(!renew)v.thrustSeconds=0;
                 var motor=v.c as SeaTruckMotor;
                 float seconds;
-                if(motor && f.Length==5 && float.TryParse(f[4],NumberStyles.Float,CultureInfo.InvariantCulture,out seconds) &&
+                if(motor && f.Length>=5 && float.TryParse(f[4],NumberStyles.Float,CultureInfo.InvariantCulture,out seconds) &&
                     seconds>=v.thrustSeconds && seconds<1e8f){
                     float elapsed=Math.Min(seconds-v.thrustSeconds,3);
                     v.thrustSeconds=seconds;
@@ -397,9 +431,10 @@ namespace BelowZeroDive
                 if(renew && f[3]!="."){
                     Vector3 pos;Quaternion rot;if(ReadPose(f[3],out pos,out rot)&&(player-pos).sqrMagnitude<225&&(pos-v.c.transform.position).sqrMagnitude<900)MoveCraft(v,pos,rot);
                 }
-            }else if(!host && (f.Length==2||f.Length==3)){
+            }else if(!host && f.Length>=2 && f.Length<=4){
+                if(f.Length==4 && dockRequest.StartsWith(f[3]+",",StringComparison.Ordinal))dockRequest=".";
                 hostPilot="";
-                if(f.Length==3){
+                if(f.Length>=3){
                     var motion=f[2].Split(',');Craft cab;Vector3 pos;Quaternion rot;
                     if(motion.Length==2 && list.TryGetValue(motion[0],out cab) && cab.c && cab.c!=riding && ReadPose(motion[1],out pos,out rot)){
                         hostPilot=cab.id;MoveCraft(cab,pos,rot);
@@ -429,6 +464,14 @@ namespace BelowZeroDive
     [HarmonyPatch(typeof(SeaTruckMotor),"FixedUpdate")]
     static class PilotEnergyTick{
         static void Prefix(SeaTruckMotor __instance,GameObject ___inputStackDummy){if(Fleet.Active!=null)Fleet.Active.MeterThrottle(__instance,___inputStackDummy);}
+    }
+    [HarmonyPatch(typeof(SeaTruckDockingBay),"Dock")]
+    static class SharedDockInput{
+        static bool Prefix(SeaTruckDockingBay __instance,Dockable __0){return Fleet.Active==null || Fleet.Active.DockInput(__instance,__0,false);}
+    }
+    [HarmonyPatch(typeof(SeaTruckDockingBay),"IDockingBay.EjectDocked")]
+    static class SharedDockRelease{
+        static bool Prefix(SeaTruckDockingBay __instance){return Fleet.Active==null || Fleet.Active.EjectInput(__instance);}
     }
     [HarmonyPatch(typeof(SeaTruckMotor),"IsPowered")]
     static class CabPower{
