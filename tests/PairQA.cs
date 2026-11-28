@@ -28,6 +28,7 @@ public partial class PairQA:BaseUnityPlugin
     }
     LinkNoise noise;
     void OnDestroy(){if(noise!=null)noise.Dispose();}
+    readonly bool manualPlay=Environment.GetEnvironmentVariable("DIVELINK_MANUAL_PLAY")=="1";
     void Awake(){
         int port;
         if(int.TryParse(Environment.GetEnvironmentVariable("DIVELINK_QA_PORT"),out port))AccessTools.Field(typeof(DiveLink),"port").SetValue(null,port);
@@ -54,7 +55,7 @@ public partial class PairQA:BaseUnityPlugin
         }
         // Batch-mode clients have no OS cursor lock. Feed focus only during the scripted helm input.
         if(windowWidth==0 || Environment.GetEnvironmentVariable("DIVELINK_QA_HANDLING")=="1")h.Patch(AccessTools.Method(typeof(AvatarInputHandler),"IsEnabled"),postfix:new HarmonyMethod(typeof(PairQA),"FocusedHelm"));
-        h.Patch(AccessTools.Method(typeof(GameInput),"GetLookDelta"),postfix:new HarmonyMethod(typeof(PairQA),"Steer"));
+        if(!manualPlay)h.Patch(AccessTools.Method(typeof(GameInput),"GetLookDelta"),postfix:new HarmonyMethod(typeof(PairQA),"Steer"));
         h.Patch(AccessTools.Constructor(typeof(UserStoragePC),new[]{typeof(string)}),prefix:new HarmonyMethod(typeof(PairQA),"PathPatch"));
         h.Patch(AccessTools.PropertyGetter(typeof(PlatformUtils),"temporaryCachePath"),prefix:new HarmonyMethod(typeof(PairQA),"Cache"));
     }
@@ -137,6 +138,15 @@ public partial class PairQA:BaseUnityPlugin
         Signal(role+"-world");
         while(Fleet.Active==null||Construction.Active==null||Construction.Active.World==null)yield return null;
         Signal(role+"-ready");
+        if(manualPlay){
+            var link=(DiveLink)AccessTools.Field(typeof(Fleet),"link").GetValue(Fleet.Active);
+            var side=role=="host"?-1f:1f;
+            ReturnToWater(site+Vector3.right*side*2);
+            while(!link.Visible || !GameObject.Find("Dive Link - напарник"))yield return null;
+            MainCameraControl.main.LookAt(site-Vector3.right*side*2);
+            Signal(role+"-pass");
+            yield break;
+        }
         if(Environment.GetEnvironmentVariable("DIVELINK_QA_QUARTZ_DROP")=="1"){yield return QuartzDropTrip();yield break;}
         if(Environment.GetEnvironmentVariable("DIVELINK_QA_SCHOOL")=="1"){yield return SchoolTrip();yield break;}
         if(Environment.GetEnvironmentVariable("DIVELINK_QA_CABIN_TRIP")=="1"){yield return CabinTrip();yield break;}
