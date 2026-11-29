@@ -60,12 +60,22 @@ namespace BelowZeroDive
             var lights=(BaseCellLighting[])cellLighting.GetValue(habitat);
             return index>=0 && lights!=null && index<lights.Length && lights[index];
         }
+        // A change elsewhere in the grid does not move this switch. Reject an
+        // old index if the grid has been resized, offset or its room replaced.
+        static bool SameLightingCell(Base habitat,FloorPlan snapshot,int index){
+            var size=habitat.GetSize();
+            return size==new Int3(snapshot.sx,snapshot.sy,snapshot.sz) &&
+                habitat.anchor==new Int3(snapshot.ax,snapshot.ay,snapshot.az) &&
+                habitat.cellOffset==new Int3(snapshot.ox,snapshot.oy,snapshot.oz) &&
+                index>=0 && index<snapshot.cells.Length && habitat.cells!=null && index<habitat.cells.Length &&
+                (int)habitat.cells[index]==snapshot.cells[index] && habitat.isGlass[index]==snapshot.glass[index];
+        }
         internal bool SwitchCell(Base habitat,Int3 point,bool enabled){
             if(host || applyingCell || Applying || closed || World==null || habitat.isGhost)return true;
             string id=BaseKey(habitat),revision;
             if(!revisions.TryGetValue(id,out revision))return true;
             var plan=FloorPlan.Read(habitat,id);if(plan==null)return false;
-            Queue(Raw(habitat),"cell:"+revision+":"+habitat.GetCellIndex(point)+":"+(enabled?"1":"0"),
+            Queue(Raw(habitat),"cell:"+revision+":"+habitat.GetCellIndex(point)+":"+(enabled?"1":"0")+":"+Guid.NewGuid().ToString("N"),
                 new StationView{world=World,bases=new[]{plan},boxes=new BoxView[0],items=new ItemView[0]});
             return false;
         }

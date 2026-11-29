@@ -20,6 +20,7 @@ $buildRoot=(Resolve-Path build).Path
 $payload=Join-Path $buildRoot 'payload'
 if(!$TestsOnly -and !$PackageOnly){Expand-Archive -LiteralPath $zip -DestinationPath $payload -Force}
 Copy-Item third_party/BepInEx-LICENSE.txt $payload -Force
+Copy-Item LICENSE (Join-Path $payload 'DiveLink-LICENSE.txt') -Force
 New-Item -ItemType Directory -Force "$payload/BepInEx/plugins"|Out-Null
 $core="$payload/BepInEx/core"
 $gameRefs=@('mscorlib','System','System.Core','netstandard','Assembly-CSharp','Assembly-CSharp-firstpass','UnityEngine','UnityEngine.CoreModule','UnityEngine.InputLegacyModule','UnityEngine.IMGUIModule','Unity.TextMeshPro','UnityEngine.TextRenderingModule','UnityEngine.JSONSerializeModule','UnityEngine.PhysicsModule','UnityEngine.AssetBundleModule','UnityEngine.AnimationModule','UnityEngine.UI','UnityEngine.UIModule','Unity.Timeline','UnityEngine.ScreenCaptureModule','UnityEngine.DirectorModule','Unity.Addressables','Unity.ResourceManager')|ForEach-Object {"/r:$managed/$_.dll"}
@@ -39,14 +40,14 @@ if(!$TestsOnly){
     $archive=Join-Path $buildRoot 'payload.zip'
     if(Test-Path $archive){Remove-Item -LiteralPath $archive}
     [IO.Compression.ZipFile]::CreateFromDirectory($payload,$archive)
-    $forms=@('/target:winexe','/r:System.IO.Compression.dll','/r:System.Windows.Forms.dll','/r:System.Drawing.dll')
+    $forms=@('/target:winexe','/win32icon:src/Launcher/Assets/DiveLink.ico','/r:System.IO.Compression.dll','/r:System.Windows.Forms.dll','/r:System.Drawing.dll')
     $launcher=Join-Path $buildRoot 'Launcher.exe'
     $shared=(Resolve-Path src/Launcher/Files.cs).Path
     $guestFiles=@('GuestSave','GuestInstall','GuestVault')|ForEach-Object {(Resolve-Path "src/DiveLink/$_.cs").Path}
     $repositoryPath=Join-Path $buildRoot 'release-repository.txt'
     [IO.File]::WriteAllText($repositoryPath,[string]$ReleaseRepository)
     Compile ($forms+@('/r:System.Net.Http.dll','/r:System.Web.Extensions.dll',"/resource:$repositoryPath,release-repository","/resource:src/Launcher/Assets/BelowZero.jpg,below-zero-poster","/resource:$archive,payload","/out:$launcher",(Resolve-Path src/Launcher/ReleaseUpdate.cs).Path,$shared,(Resolve-Path src/Launcher/Launcher.cs).Path,(Resolve-Path src/Launcher/GamePoster.cs).Path)+$guestFiles)
-    $setup=Join-Path (Resolve-Path artifacts) 'DiveLink-Setup-0.23.1.exe'
+    $setup=Join-Path (Resolve-Path artifacts) 'DiveLink-Setup-0.23.2.exe'
     Compile ($forms+@("/resource:$launcher,launcher","/out:$setup",$shared,(Resolve-Path src/Launcher/Setup.cs).Path))
 }
 if($CompileTests -or $TestsOnly){

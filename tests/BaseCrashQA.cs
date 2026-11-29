@@ -125,6 +125,31 @@ public partial class PairQA
         Base habitat=null;
         yield return AwaitLoot(()=>{habitat=FindObjectsOfType<Base>().FirstOrDefault(b=>b.isPlaced && !b.isGhost && (b.transform.position-site).sqrMagnitude<400);return habitat;}, "shared habitat for lighting",45);
         yield return CheckCellLighting(habitat);
+        if(Environment.GetEnvironmentVariable("DIVELINK_QA_ADJACENT_CELL")=="1"){
+            var activeLights=(BaseCellLighting[])AccessTools.Field(typeof(Base),"cellLighting").GetValue(habitat);
+            var target=habitat.GetCellPointFromIndex(Array.FindIndex(activeLights,light=>light));
+            var adjacent=target+new Int3(0,0,1);
+            int index=habitat.GetCellIndex(adjacent);
+            var previous=habitat.cells[index];
+            Signal(role+"-before-neighbour");
+            yield return AwaitLoot(()=>Has("host-before-neighbour") && Has("guest-before-neighbour"),"initial shared layout");
+            if(role=="host"){
+                habitat.SetCorridor(adjacent,Base.NorthMask|Base.SouthMask,false);
+                habitat.RebuildGeometry();
+                Signal("host-added-neighbour");
+            }else{
+                yield return AwaitLoot(()=>Has("host-added-neighbour"),"host rebuilt adjacent corridor");
+                if(habitat.cells[index]!=previous)throw new Exception("Fixture missed the stale layout");
+                habitat.SetPowered(target,false);
+            }
+            float deadline=Time.realtimeSinceStartup+45;
+            while(habitat.cells[index]==previous || !habitat.unpowered[habitat.GetCellIndex(target)]){
+                if(Time.realtimeSinceStartup>deadline)throw new Exception("Adjacent edit on "+role+" target="+target+" neighbour="+previous+" to "+habitat.cells[index]+" dark="+habitat.unpowered[habitat.GetCellIndex(target)]);
+                yield return null;
+            }
+            Signal(role+"-observed-neighbour-and-switch");
+            yield return AwaitLoot(()=>Has("host-observed-neighbour-and-switch") && Has("guest-observed-neighbour-and-switch"),"both edits converged");
+        }
         Signal(role+"-pass");
     }
     IEnumerator CheckBaseUtilities(Base habitat){

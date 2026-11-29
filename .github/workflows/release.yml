@@ -1,0 +1,36 @@
+name: Build release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.ref_type == 'tag'
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build installer and run checks
+        shell: pwsh
+        run: ./scripts/Build-Release.ps1 -Tag $env:GITHUB_REF_NAME
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DiveLink-installer
+          path: artifacts/DiveLink-Setup-*.exe
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: DiveLink-installer
+      - name: Publish installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "DiveLink-Setup-${GITHUB_REF_NAME#v}.exe" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "Dive Link ${GITHUB_REF_NAME#v}"

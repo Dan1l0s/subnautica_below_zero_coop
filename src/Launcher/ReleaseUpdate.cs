@@ -9,12 +9,13 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
 internal sealed class ReleaseUpdate {
-    internal const string Current="0.23.1";
+    internal const string Current="0.23.2";
     internal class Asset {public string name {get;set;} public string digest {get;set;} public long size {get;set;} public string browser_download_url {get;set;} }
     internal class Release {public string tag_name {get;set;} public bool draft {get;set;} public bool prerelease {get;set;} public Asset[] assets {get;set;} }
     internal readonly string VersionText;
     readonly Asset source;
-    ReleaseUpdate(string version,Asset asset){VersionText=version;source=asset;}
+    internal readonly string ReleasePage;
+    ReleaseUpdate(string version,Asset asset,string releasePage){VersionText=version;source=asset;ReleasePage=releasePage;}
     internal static string Repository(){
         using(var resource=Assembly.GetExecutingAssembly().GetManifestResourceStream("release-repository"))
             return resource==null?"":new StreamReader(resource).ReadToEnd().Trim();
@@ -42,7 +43,7 @@ internal sealed class ReleaseUpdate {
         string url="https://github.com/"+repository+"/releases/download/"+release.tag_name+"/"+name;
         var asset=release.assets.SingleOrDefault(a=>a!=null && a.name==name && a.browser_download_url==url &&
             a.size>0 && a.size<=64*1024*1024 && Regex.IsMatch(a.digest??"",@"\Asha256:[a-fA-F0-9]{64}\z"));
-        return asset==null?null:new ReleaseUpdate(version.ToString(),asset);
+        return asset==null?null:new ReleaseUpdate(version.ToString(),asset,"https://github.com/"+repository+"/releases/tag/"+release.tag_name);
     }
     internal void Verify(byte[] data){
         using(var hash=SHA256.Create()){

@@ -215,8 +215,8 @@ namespace BelowZeroDive
                     FloorPlan p=state.bases[0];Base b=Find(p.id);
                     if(f[1].StartsWith("cell:",StringComparison.Ordinal)){
                         var edit=f[1].Split(':');int index;
-                        if(!b || edit.Length!=4 || Stamp(World,FloorPlan.Read(b,p.id))!=edit[1] ||
-                            !int.TryParse(edit[2],out index) || !CanSwitchCell(b,index) || (edit[3]!="0" && edit[3]!="1"))yield break;
+                        if(!b || (edit.Length!=4 && (edit.Length!=5 || !CargoStore.Identifier(edit[4]))) || Stamp(World,p)!=edit[1] ||
+                            !int.TryParse(edit[2],out index) || !CanSwitchCell(b,index) || !SameLightingCell(b,p,index) || (edit[3]!="0" && edit[3]!="1"))yield break;
                         b.SetPowered(b.GetCellPointFromIndex(index),edit[3]=="1");ok=true;yield break;
                     }
                     if(b){
