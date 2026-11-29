@@ -1,4 +1,4 @@
-﻿param([string]$GameDirectory,[switch]$CompileTests,[switch]$TestsOnly,[switch]$PackageOnly,[ValidatePattern('^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$')][string]$ReleaseRepository='Dan1l0s/subnautica_below_zero_coop')
+param([string]$GameDirectory,[switch]$CompileTests,[switch]$TestsOnly,[switch]$PackageOnly,[ValidatePattern('^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$')][string]$ReleaseRepository='Dan1l0s/subnautica_below_zero_coop')
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath $PSScriptRoot
 if(!$GameDirectory){
@@ -40,22 +40,22 @@ if(!$TestsOnly){
     $archive=Join-Path $buildRoot 'payload.zip'
     if(Test-Path $archive){Remove-Item -LiteralPath $archive}
     [IO.Compression.ZipFile]::CreateFromDirectory($payload,$archive)
-    $forms=@('/target:winexe','/win32icon:src/Launcher/Assets/DiveLink.ico','/r:System.IO.Compression.dll','/r:System.Windows.Forms.dll','/r:System.Drawing.dll')
+    $forms=@("/resource:src/Launcher/Assets/BelowZero.jpg,below-zero-poster",'/target:winexe','/win32icon:src/Launcher/Assets/DiveLink.ico','/r:System.IO.Compression.dll','/r:System.Windows.Forms.dll','/r:System.Drawing.dll')
     $launcher=Join-Path $buildRoot 'Launcher.exe'
     $shared=(Resolve-Path src/Launcher/Files.cs).Path
     $guestFiles=@('GuestSave','GuestInstall','GuestVault')|ForEach-Object {(Resolve-Path "src/DiveLink/$_.cs").Path}
     $repositoryPath=Join-Path $buildRoot 'release-repository.txt'
     [IO.File]::WriteAllText($repositoryPath,[string]$ReleaseRepository)
-    Compile ($forms+@('/r:System.Net.Http.dll','/r:System.Web.Extensions.dll',"/resource:$repositoryPath,release-repository","/resource:src/Launcher/Assets/BelowZero.jpg,below-zero-poster","/resource:$archive,payload","/out:$launcher",(Resolve-Path src/Launcher/ReleaseUpdate.cs).Path,$shared,(Resolve-Path src/Launcher/Launcher.cs).Path,(Resolve-Path src/Launcher/GamePoster.cs).Path)+$guestFiles)
-    $setup=Join-Path (Resolve-Path artifacts) 'DiveLink-Setup-0.23.3.exe'
-    Compile ($forms+@("/resource:$launcher,launcher","/out:$setup",$shared,(Resolve-Path src/Launcher/Setup.cs).Path))
+    Compile ($forms+@('/r:System.Net.Http.dll','/r:System.Web.Extensions.dll',"/resource:$repositoryPath,release-repository","/resource:$archive,payload","/out:$launcher",(Resolve-Path src/Launcher/ReleaseUpdate.cs).Path,$shared,(Resolve-Path src/Launcher/ProductVersion.cs).Path,(Resolve-Path src/Launcher/GamePoster.cs).Path,(Resolve-Path src/Launcher/Launcher.cs).Path)+$guestFiles)
+    $setup=Join-Path (Resolve-Path artifacts) 'DiveLink-Setup-0.23.4.exe'
+    Compile ($forms+@("/resource:$launcher,launcher","/out:$setup",$shared,(Resolve-Path src/Launcher/ProductVersion.cs).Path,(Resolve-Path src/Launcher/GamePoster.cs).Path,(Resolve-Path src/Launcher/Setup.cs).Path))
 }
 if($CompileTests -or $TestsOnly){
     Compile @('/target:library',"/out:$buildRoot/SilentAudio.dll","/r:$core/Mono.Cecil.dll",(Resolve-Path tests/SilentAudio.cs).Path)
     $gameRefs+=@("/r:$managed/FMODUnity.dll")
     Compile (@('/noconfig','/nostdlib','/target:library',"/out:$buildRoot/GameQA.dll","/r:$plugin")+$gameRefs+@((Resolve-Path tests/GameQA.cs).Path,(Resolve-Path tests/CatalogQA.cs).Path))
     Compile (@('/noconfig','/nostdlib','/target:library',"/out:$buildRoot/PairQA.dll","/r:$plugin")+$gameRefs+@((Resolve-Path tests/PairQA.cs).Path,(Resolve-Path tests/SoakQA.cs).Path,(Resolve-Path tests/RecoveryQA.cs).Path,(Resolve-Path tests/BaseCrashQA.cs).Path,(Resolve-Path tests/LinkNoise.cs).Path,(Resolve-Path tests/JourneyQA.cs).Path,(Resolve-Path tests/PartnerFilmQA.cs).Path,(Resolve-Path tests/HandlingQA.cs).Path,(Resolve-Path tests/LandQA.cs).Path,(Resolve-Path tests/SurvivalQA.cs).Path,(Resolve-Path tests/SharedLootQA.cs).Path,(Resolve-Path tests/ArchitectQA.cs).Path))
-    Compile @('/r:System.Net.Http.dll','/r:System.Web.Extensions.dll',"/out:$buildRoot/UpdateCheck.exe",(Resolve-Path src/Launcher/ReleaseUpdate.cs).Path,(Resolve-Path tests/UpdateCheck.cs).Path)
+    Compile @('/r:System.Net.Http.dll','/r:System.Web.Extensions.dll',"/out:$buildRoot/UpdateCheck.exe",(Resolve-Path src/Launcher/ProductVersion.cs).Path,(Resolve-Path src/Launcher/ReleaseUpdate.cs).Path,(Resolve-Path tests/UpdateCheck.cs).Path)
     Compile @("/out:$buildRoot/LanCheck.exe",(Resolve-Path src/DiveLink/LanBrowser.cs).Path,(Resolve-Path tests/LanCheck.cs).Path)
     Compile @("/out:$buildRoot/NetCheck.exe",(Resolve-Path src/DiveLink/DiveLink.cs).Path,(Resolve-Path tests/NetCheck.cs).Path)
     $vaultSources=@('GuestSave','GuestInstall','GuestVault')|ForEach-Object {(Resolve-Path "src/DiveLink/$_.cs").Path}

@@ -3,7 +3,7 @@ $ErrorActionPreference='Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
 if($Tag -cnotmatch '^v([0-9]+\.[0-9]+(?:\.[0-9]+)?)$'){throw 'Expected vMAJOR.MINOR or vMAJOR.MINOR.PATCH'}
 $release=$Matches[1]
-$current=[regex]::Match((Get-Content src/Launcher/ReleaseUpdate.cs -Raw),'const string Current="([^"]+)"').Groups[1].Value
+$current=[regex]::Match((Get-Content src/Launcher/ProductVersion.cs -Raw),'const string Current="([^"]+)"').Groups[1].Value
 if($current -cne $release){throw "Tag $Tag differs from launcher version $current"}
 $refs=(New-Item -Force -ItemType Directory build/ci-refs/SubnauticaZero_Data/Managed).FullName
 Add-Type -AssemblyName System.IO.Compression.FileSystem
