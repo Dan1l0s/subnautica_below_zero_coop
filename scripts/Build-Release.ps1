@@ -31,4 +31,6 @@ foreach($test in 'Tests','NetCheck','VaultCheck','LanCheck','UpdateCheck'){
 }
 & "$env:WINDIR/System32/WindowsPowerShell/v1.0/powershell.exe" -NoProfile -STA -ExecutionPolicy Bypass -File "$PSScriptRoot/../tests/LauncherCheck.ps1"
 if($LASTEXITCODE){throw 'Launcher UI check failed'}
+& "$env:WINDIR/System32/WindowsPowerShell/v1.0/powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/../tests/DeployCheck.ps1"
+if($LASTEXITCODE){throw 'Installer upgrade check failed'}
 if(!(Test-Path "artifacts/DiveLink-Setup-$release.exe")){throw 'Expected installer missing'}
