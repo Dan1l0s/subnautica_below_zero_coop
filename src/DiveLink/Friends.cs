@@ -171,8 +171,8 @@ namespace BelowZeroDive
         internal bool NativeStorage(StorageContainer storage){
             var furniture=storage.GetComponentInParent<Constructable>();
             bool locker=IsLocker(furniture);
-            if(!locker && (storage.containerType!=ItemsContainerType.Default || storage.GetComponent<Recyclotron>() || storage.GetComponentInParent<Pickupable>() || !storage.storageRoot))return true;
-            string id=locker?Identity(furniture):Identity(storage.storageRoot);
+            if(!locker && ((storage.containerType!=ItemsContainerType.Default && !IsSuitHold(storage)) || storage.GetComponent<Recyclotron>() || storage.GetComponentInParent<Pickupable>() || !storage.storageRoot))return true;
+            string id=locker?Identity(furniture):((Fleet.Active==null?null:Fleet.Active.CargoKey(storage))??Identity(storage.storageRoot));
             if(id==null)return true;
             var boxes=view==null?new BoxView[0]:view.boxes;
             var box=boxes.FirstOrDefault(b=>b.capacity>0 && b.id==id);

@@ -7,7 +7,7 @@ function Start-Client([string]$Role,[string]$Phase){
     $mode=if($Role -eq 'host'){'host'}else{'join'}
     $launch=@($mode,'127.0.0.1',$Code)
     if($env:DIVELINK_QA_CLEAN_GUEST -eq '1' -and $Role -eq 'guest' -and $Phase -eq 'crash'){$launch+='slot0000'}
-    [IO.File]::WriteAllLines("$dir/BepInEx/config/DiveLinkLaunch.txt",$launch)
+    if($env:DIVELINK_QA_LAN_MENU -ne "1"){[IO.File]::WriteAllLines("$dir/BepInEx/config/DiveLinkLaunch.txt",$launch)}
     $p=Start-Process "$dir/SubnauticaZero.exe" -ArgumentList "-batchmode -nographics -noaudio -job-worker-count 4 -logFile $Tag-$Phase.log" -WorkingDirectory $dir -WindowStyle Hidden -PassThru
     $running[$Role]=$p;$p.PriorityClass='BelowNormal'
 }
@@ -40,6 +40,14 @@ function Restore-CleanGuest {
 }
 try{
     foreach($job in $Jobs){if(!$job.proc.WaitForExit(30000)){throw 'Clean quit timed out'}}
+    if($env:DIVELINK_QA_LAN_MENU -eq '1'){
+        Start-Client host reload
+        Wait-Signal host-lan-restored-world
+        Start-Client guest reload
+        Wait-Signal guest-lan-restored
+        Wait-Signal host-lan-restored
+        return
+    }
     if($env:DIVELINK_QA_DRILL_SLOT -eq '1'){
         Start-Client host reload
         Wait-Signal host-drill-world

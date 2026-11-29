@@ -13,9 +13,11 @@ namespace BelowZeroDive
         readonly TcpListener listener;
         readonly Func<string> key;
         readonly string directory;
+        readonly byte[] gameSettings;
         volatile bool closed;
         internal volatile string Error;
-        internal GuestVault(string path,Func<string> code,int port){
+        internal GuestVault(string path,Func<string> code,int port,string settings=null){
+            gameSettings=settings==null?null:Encoding.UTF8.GetBytes(settings);
             directory=path;key=code;Directory.CreateDirectory(path);
             listener=new TcpListener(IPAddress.Any,port);listener.Start(4);
             new Thread(Run){IsBackground=true,Name="Dive Link guest saves"}.Start();
@@ -51,10 +53,11 @@ namespace BelowZeroDive
                         var session=key();
                         var nonce=new byte[32];using(var rng=RandomNumberGenerator.Create())rng.GetBytes(nonce);
                         w.Write(nonce);byte action=r.ReadByte();string name=Encoding.ASCII.GetString(Exact(r,32));Guid id;
-                        if(!Guid.TryParseExact(name,"N",out id)||action>1||!Equal(Exact(r,32),Signature(session,nonce,action,name)))continue;
+                        if(!Guid.TryParseExact(name,"N",out id)||(action>1 && (action!=4 || gameSettings==null))||!Equal(Exact(r,32),Signature(session,nonce,action,name)))continue;
                         w.Write(Signature(session,nonce,(byte)(action+2),name));
                         var path=Path.Combine(directory,id.ToString("N")+".save");
-                        if(action==0){
+                        if(action==4){w.Write(gameSettings.Length);w.Write(gameSettings);}
+                        if(action==0 || action==4){
                             if(!File.Exists(path)){w.Write((byte)0);continue;}
                             var data=Load(path);
                             data=GuestSave.WithGuestState(data,profile=>{
@@ -81,15 +84,23 @@ namespace BelowZeroDive
             }catch(Exception e){if(!closed)Error=e.Message;}
         }
         internal static byte[] Exchange(IPAddress address,int port,string code,string name,byte[] data){
+            string ignored;return Exchange(address,port,code,name,data,false,out ignored);
+        }
+        internal static byte[] Join(IPAddress address,int port,string code,string name,out string settings){
+            return Exchange(address,port,code,name,null,true,out settings);
+        }
+        static byte[] Exchange(IPAddress address,int port,string code,string name,byte[] data,bool join,out string settings){
+            settings=null;
             using(var client=new TcpClient()){
                 var connect=client.BeginConnect(address,port,null,null);
                 using(var wait=connect.AsyncWaitHandle)if(!wait.WaitOne(4000))throw new IOException("Хост не ответил на запрос сохранения.");
                 client.EndConnect(connect);client.SendTimeout=client.ReceiveTimeout=20000;
                 using(var stream=client.GetStream()){
                     var r=new BinaryReader(stream);var w=new BinaryWriter(stream);
-                    var nonce=Exact(r,32);byte action=(byte)(data==null?0:1);w.Write(action);
+                    var nonce=Exact(r,32);byte action=(byte)(join?4:data==null?0:1);w.Write(action);
                     w.Write(Encoding.ASCII.GetBytes(name));w.Write(Signature(code,nonce,action,name));
                     if(!Equal(Exact(r,32),Signature(code,nonce,(byte)(action+2),name)))throw new IOException("Не удалось подтвердить хост.");
+                    if(join){int size=r.ReadInt32();if(size<1 || size>16384)throw new InvalidDataException("Некорректные настройки мира.");settings=Encoding.UTF8.GetString(Exact(r,size));}
                     if(data!=null)WriteBundle(w,data);
                     var result=r.ReadByte();if(data!=null && result!=1)throw new IOException("Хост не подтвердил сохранение.");
                     return data==null && result==1?ReadBundle(r):null;

@@ -79,6 +79,8 @@ namespace BelowZeroDive
             var cab=craft.c as SeaTruckMotor;
             if(cab){var lamps=cab.GetComponentInChildren<SeaTruckLights>(true);
                 return row+","+(StockPower(cab)?"1":"0")+","+(lamps && lamps.lightsActive?"1":"0");}
+            var suit=craft.c as Exosuit;
+            if(suit && suit.storageContainer && suit.storageContainer.storageRoot)return row+","+CargoStore.Id(suit.storageContainer.storageRoot.Id);
             if(!trailer)return row;
             var front=trailer.frontConnection.GetConnection();
             if(craft.bins==null)craft.bins=trailer.GetComponentsInChildren<StorageContainer>(true);
@@ -114,6 +116,7 @@ namespace BelowZeroDive
             return false;
         }
         readonly Dictionary<string,Transform> cargoDoors=new Dictionary<string,Transform>();
+        internal string CargoKey(StorageContainer bin){return cargoDoors.FirstOrDefault(p=>p.Value==bin.transform).Key;}
         public Vector3 BoxPosition(string id,Vector3 fallback){
             Transform door;return cargoDoors.TryGetValue(id,out door) && door?door.position:fallback;
         }
@@ -121,7 +124,7 @@ namespace BelowZeroDive
         void BindBins(string id,Craft craft){
             string[] ids;
             if(!binIds.TryGetValue(id,out ids))return;
-            if(craft.bins==null)craft.bins=craft.c.GetComponentsInChildren<StorageContainer>(true);
+            if(craft.bins==null)craft.bins=craft.c is Exosuit?new[]{((Exosuit)craft.c).storageContainer}:craft.c.GetComponentsInChildren<StorageContainer>(true);
             if(craft.bins.Length!=ids.Length)return;
             for(int i=0;i<ids.Length;i++)if(CargoStore.Identifier(ids[i]) && craft.bins[i])cargoDoors[ids[i]]=craft.bins[i].transform;
         }
@@ -510,6 +513,7 @@ namespace BelowZeroDive
                 if(tech==TechType.SeaTruck && f.Length>=4)remotePower[f[0]]=f[3]=="1";
                 if(IsModule(tech)){if((f.Length!=5 && !(f.Length==6 && tech==TechType.SeaTruckDockingModule)) || (f[3]!="-"&&!CargoStore.Identifier(f[3])))continue;couplings[f[0]]=f[3];binIds[f[0]]=f[4].Length==0?new string[0]:f[4].Split(':');}
                 if(tech==TechType.SeaTruckDockingModule && f.Length==6 && (f[5]=="-"||CargoStore.Identifier(f[5])))dockedSuits[f[0]]=f[5];
+                if(tech==TechType.Exosuit && f.Length==4 && CargoStore.Identifier(f[3]))binIds[f[0]]=new[]{f[3]};
                 catalogIds.Add(f[0]);removedModules.Remove(f[0]);
                 if(values.Length>=2)ReadHull(f[0],values[1]);
                 Craft v;if(list.TryGetValue(f[0],out v)&&v.c){if(tech==TechType.SeaTruck && f.Length>=5){

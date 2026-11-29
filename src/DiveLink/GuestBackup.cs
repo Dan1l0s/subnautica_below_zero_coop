@@ -36,7 +36,9 @@ namespace BelowZeroDive
             if(host){
                 var connection=link;
                 vaultDir=Path.Combine(root,slot,"guest-checkpoints",station.WorldId);
-                vault=new GuestVault(vaultDir,()=>connection.Code,DiveLink.Port);
+                var options=(GameOptions)AccessTools.Field(typeof(GameOptionsManager),"options").GetValue(GameModeManager.GetCurrentGameOptionsManager());
+                string settings=GameModeManager.GetCurrentPresetId()+"|"+JsonUtility.ToJson(options);
+                vault=new GuestVault(vaultDir,()=>connection.Code,DiveLink.Port,settings);
                 guestBackup=StartCoroutine(CheckpointHost());
             }else guestBackup=StartCoroutine(BackupGuest(slot,root));
         }

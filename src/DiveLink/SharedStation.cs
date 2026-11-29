@@ -108,6 +108,7 @@ namespace BelowZeroDive
             }
         }
         int Count(string owner){return store.Items.Count(i=>i.Owner==owner);}
+        static bool IsSuitHold(StorageContainer bin){var suit=bin.GetComponentInParent<Exosuit>();return suit && suit.storageContainer==bin;}
         void Scan(){
             if(Inventory.main!=null)Clean(Inventory.main.container,false,"",0);
             nearby.Clear();local.Clear();
@@ -116,7 +117,7 @@ namespace BelowZeroDive
                 if(s.container==null)continue;
                 var c=s.GetComponentInParent<Constructable>();
                 bool locker=IsLocker(c);
-                if(!locker && (s.containerType!=ItemsContainerType.Default||s.GetComponent<Recyclotron>()!=null||s.GetComponentInParent<Pickupable>()!=null)){Clean(s.container,false,"",0);continue;}
+                if(!locker && ((s.containerType!=ItemsContainerType.Default && !IsSuitHold(s))||s.GetComponent<Recyclotron>()!=null||s.GetComponentInParent<Pickupable>()!=null)){Clean(s.container,false,"",0);continue;}
                 var anchor=locker?c.transform:s.transform;
                 var ident=anchor.GetComponentInParent<UniqueIdentifier>();
                 if(ident==null||string.IsNullOrEmpty(ident.Id))continue;

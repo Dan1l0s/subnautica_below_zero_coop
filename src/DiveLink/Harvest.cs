@@ -39,9 +39,9 @@ namespace BelowZeroDive
                 foreach(var award in ledger.Recipients)recovery.Enqueue(award);
                 foreach(string line in ledger.Entries) Remember(line.Split('|')[0]);
             }
-            OpenRocks(slot);OpenGarden(slot);
-            link.Outgoing=()=>Outgoing()+"~"+RockFrame()+"~"+GardenFrame()+"~"+PopulationOut();
-            link.Incoming=data=>{var frames=data.Split('~');Incoming(frames[0]);if(frames.Length>=2)ReadRockFrame(frames[1]);if(frames.Length>=3)GardenIn(frames[2]);if(frames.Length==4)PopulationIn(frames[3]);};
+            OpenRocks(slot);OpenGarden(slot);OpenVeins(slot);
+            link.Outgoing=()=>Outgoing()+"~"+RockFrame()+"~"+GardenFrame()+"~"+PopulationOut()+"~"+VeinFrame();
+            link.Incoming=data=>{var frames=data.Split('~');Incoming(frames[0]);if(frames.Length>=2)ReadRockFrame(frames[1]);if(frames.Length>=3)GardenIn(frames[2]);if(frames.Length>=4)PopulationIn(frames[3]);if(frames.Length>=5)ReadVeins(frames[4]);};
         }
         static readonly HashSet<TechType> minerals=new HashSet<TechType>(Array.ConvertAll(HarvestLedger.Minerals,
             name=>(TechType)Enum.Parse(typeof(TechType),name)));

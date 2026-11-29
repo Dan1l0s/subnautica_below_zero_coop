@@ -116,7 +116,39 @@ public partial class PairQA:BaseUnityPlugin
         var storage=PlatformUtils.main.GetUserStorage() as UserStoragePC;if(storage==null)throw new Exception("PC storage required");
         AccessTools.Field(typeof(UserStoragePC),"savePath").SetValue(storage,Path.Combine(root,"saves"));
         string phase=Environment.GetEnvironmentVariable("DIVELINK_QA_RECOVERY");
-        if(phase=="crash" && role=="guest" && Environment.GetEnvironmentVariable("DIVELINK_QA_CLEAN_GUEST")=="1"){
+        bool lanTest=Environment.GetEnvironmentVariable("DIVELINK_QA_LAN_MENU")=="1";
+        if(lanTest){
+            yield return AwaitLoot(()=>(bool)AccessTools.Method(typeof(DivePlugin),"MenuReady").Invoke(null,new object[]{uGUI_MainMenu.main}),"stock main menu available",80);
+            var plugin=FindObjectOfType<DivePlugin>();if(!plugin)throw new Exception("Missing plugin");
+            AccessTools.Field(typeof(DivePlugin),"launch").SetValue(plugin,null);
+            AccessTools.Method(typeof(DivePlugin),"SetBrowser").Invoke(plugin,new object[]{true});
+            if(role=="host"){
+                AccessTools.Method(typeof(DivePlugin),"PrepareHost").Invoke(plugin,null);
+                File.WriteAllText(Path.Combine(signals,"lan-invite"),((string[])AccessTools.Field(typeof(DivePlugin),"launch").GetValue(plugin))[2]);
+            }else{
+                var browserField=AccessTools.Field(typeof(DivePlugin),"browser");string target=null;
+                yield return AwaitLoot(()=>{
+                    var browser=browserField.GetValue(plugin);if(browser==null)return false;
+                    var rows=(Array)AccessTools.Property(browser.GetType(),"Sessions").GetValue(browser,null);
+                    if(rows.Length==0)return false;
+                    var row=rows.GetValue(0);target=AccessTools.Field(row.GetType(),"Address").GetValue(row).ToString();return true;
+                },"LAN host discovered",30);
+                if(phase!="reload"){ScreenCapture.CaptureScreenshot(Path.Combine(signals,"lan-menu.png"));yield return new WaitForSecondsRealtime(.5f);}
+                AccessTools.Field(typeof(DivePlugin),"joinAddress").SetValue(plugin,phase=="reload"?"127.0.0.1":target);
+                var codeField=AccessTools.Field(typeof(DivePlugin),"joinCode");
+                var main=FindObjectOfType<uGUI_MainMenu>();
+                var connect=AccessTools.Method(typeof(DivePlugin),"JoinFromMenu");
+                codeField.SetValue(plugin,"0000000000000000");
+                yield return (IEnumerator)connect.Invoke(plugin,new object[]{main});
+                if(Player.main || AccessTools.Field(typeof(DivePlugin),"launch").GetValue(plugin)!=null)throw new Exception("wrong invitation accepted");
+                Signal("guest-denied-wrong-code");
+                codeField.SetValue(plugin,File.ReadAllText(Path.Combine(signals,"lan-invite")));
+                yield return (IEnumerator)connect.Invoke(plugin,new object[]{main});
+                if(AccessTools.Field(typeof(DivePlugin),"launch").GetValue(plugin)==null)throw new Exception("LAN join: "+AccessTools.Field(typeof(DivePlugin),"lanMessage").GetValue(plugin));
+            }
+        }
+        if(lanTest && role=="guest"){}
+        else if(phase=="crash" && role=="guest" && Environment.GetEnvironmentVariable("DIVELINK_QA_CLEAN_GUEST")=="1"){
             // The launcher has selected the recovered slot. Let the production plugin load it.
         }else if(!string.IsNullOrEmpty(phase) && phase!="new" && !(role=="guest" && Environment.GetEnvironmentVariable("DIVELINK_QA_CABIN_TRIP")=="1" && phase=="saved-build")){
             yield return SaveLoadManager.main.LoadSlotsAsync();
@@ -138,6 +170,29 @@ public partial class PairQA:BaseUnityPlugin
         Signal(role+"-world");
         while(Fleet.Active==null||Construction.Active==null||Construction.Active.World==null)yield return null;
         Signal(role+"-ready");
+        if(lanTest){
+            var session=(DiveLink)AccessTools.Field(typeof(Fleet),"link").GetValue(Fleet.Active);
+            if(role=="host" && phase=="reload")Signal("host-lan-restored-world");
+            yield return AwaitLoot(()=>session.Visible,"host and guest connected from menu",75);
+            if(role=="host")File.WriteAllText(Path.Combine(signals,"host-lan-mode"),GameModeManager.GetCurrentPresetId().ToString());
+            yield return AwaitLoot(()=>Has("host-lan-mode"),"host game mode");
+            if(GameModeManager.GetCurrentPresetId().ToString()!=File.ReadAllText(Path.Combine(signals,"host-lan-mode")))throw new Exception("different LAN guest mode");
+            const string receipt="DiveLink.QA.LanGuestMarker";
+            if(phase=="reload"){
+                if(role=="guest" && !Story.StoryGoalManager.main.completedGoals.Contains(receipt))throw new Exception("LAN join loaded different guest progress");
+                Signal(role+"-lan-restored");yield break;
+            }
+            if(role=="guest")Story.StoryGoalManager.main.completedGoals.Add(receipt);
+            yield return SaveNativeCheckpoint(new Texture2D(2,2));
+            if(role=="guest"){
+                string saveInfo=Path.Combine(root,"saves",SaveLoadManager.main.GetCurrentSlot(),"gameinfo.json");
+                long savedAt=File.GetLastWriteTimeUtc(saveInfo).Ticks;
+                yield return AwaitLoot(()=>Directory.GetFiles(Path.Combine(signals,"host","BepInEx","config","DiveLink"),"*.save",SearchOption.AllDirectories).Any(f=>File.GetLastWriteTimeUtc(f).Ticks>=savedAt),"guest vault upload",100);
+            }
+            Signal(role+"-lan-saved");
+            yield return AwaitLoot(()=>Has("guest-lan-saved") && Has("host-lan-saved"),"both saves ready",120);
+            Signal(role+"-pass");Application.Quit();yield break;
+        }
         if(Environment.GetEnvironmentVariable("DIVELINK_QA_FITTINGS")=="1"){yield return CheckVehicleUpgrades();yield break;}
         if(Environment.GetEnvironmentVariable("DIVELINK_QA_DRILL_SLOT")=="1"){
             if(phase=="reload")yield return ReloadDrill();else yield return OtherVehicles();yield break;
@@ -289,20 +344,38 @@ public partial class PairQA:BaseUnityPlugin
         yield return AwaitLoot(()=>suit.modules.GetTechTypeInSlot(slot)==drill,"refitted drill",50);
         Signal(role+"-refitted");
         yield return AwaitLoot(()=>Has("host-refitted") && Has("guest-refitted"),"both observed refit",60);
+        bool remoteDrill=Environment.GetEnvironmentVariable("DIVELINK_QA_GUEST_DRILL")=="1";
+        bool pilot=remoteDrill==(role=="guest");
+        string oreFile=Path.Combine(signals,"ore-start");
         if(role=="host"){
+            Vector3 anchor=suit.transform.position+suit.transform.forward*3;
+            File.WriteAllLines(oreFile,new[]{anchor.x.ToString("R"),anchor.y.ToString("R"),anchor.z.ToString("R")});
+            File.WriteAllText(Path.Combine(signals,"ore-hold"),CargoStore.Id(suit.storageContainer.storageRoot.Id));
+        }
+        yield return AwaitLoot(()=>File.Exists(oreFile),"deposit location");
+        var coords=File.ReadAllLines(oreFile).Select(float.Parse).ToArray();
+        var oreAsset=CraftData.GetPrefabForTechTypeAsync(TechType.DrillableTitanium,false);yield return oreAsset;
+        var ore=Instantiate(oreAsset.GetResult(),new Vector3(coords[0],coords[1],coords[2]),Quaternion.identity).GetComponent<Drillable>();
+        yield return null;
+        bool lastFragment=Environment.GetEnvironmentVariable("DIVELINK_QA_LAST_FRAGMENT")=="1";
+        if(lastFragment){
+            var finalPiece=new float[ore.health.Length];finalPiece[0]=1;
+            AccessTools.Method(typeof(Harvest),"ApplyHealth").Invoke(null,new object[]{ore,finalPiece});
+        }
+        Signal(role+"-ore-loaded");
+        yield return AwaitLoot(()=>Has("host-ore-loaded") && Has("guest-ore-loaded"),"both native deposits");
+        if(pilot){
+            Player.main.SetPosition(suit.transform.position+Vector3.right);
             foreach(var socket in suit.GetComponentsInChildren<EnergyMixin>(true))
                 if(!socket.GetBatteryGameObject())yield return socket.SetBatteryAsync(TechType.PowerCell,1,new TaskResult<InventoryItem>());
             BoardOther(suit);
             yield return AwaitLoot(()=>suit.GetPilotingMode() && suit.GetComponentInChildren<ExosuitDrillArm>(),"pilot and drill");
             var arm=suit.GetComponentInChildren<ExosuitDrillArm>();
-            var prefab=CraftData.GetPrefabForTechTypeAsync(TechType.DrillableTitanium,false);yield return prefab;
             var cam=MainCamera.camera.transform;
-            var ore=Instantiate(prefab.GetResult(),cam.position+cam.forward*3,Quaternion.identity).GetComponent<Drillable>();
-            yield return null;
             float initial=ore.health.Sum(),cooldown=0;
             ((IExosuitArm)arm).OnUseDown(out cooldown);
-            float until=Time.realtimeSinceStartup+12;
-            while(ore.health.Sum()>=initial && Time.realtimeSinceStartup<until){
+            float until=Time.realtimeSinceStartup+(remoteDrill?60:12);
+            while((lastFragment?ore.health.Any(v=>v>0):ore.health.All(v=>v>0)) && Time.realtimeSinceStartup<until){
                 var piece=ore.GetComponentsInChildren<Collider>().First(c=>c.enabled && !c.isTrigger);
                 ore.transform.position+=cam.position+cam.forward*3-piece.bounds.center;
                 Physics.SyncTransforms();
@@ -310,9 +383,34 @@ public partial class PairQA:BaseUnityPlugin
                 yield return null;
             }
             ((IExosuitArm)arm).OnUseUp(out cooldown);
+            if(lastFragment && ore.health.Any(v=>v>0))throw new Exception("last fragment did not break");
+            Signal(role+"-piloted-drill");
             if(ore.health.Sum()>=initial)throw new Exception("ore took no drill damage pilot="+suit.CanPilot()+" active="+suit.GetPilotingMode()+" health="+initial+" camera="+cam.position+" ore="+ore.transform.position);
+            yield return new WaitForSecondsRealtime(1.5f);
             File.WriteAllText(Path.Combine(signals,"ore-damage"),initial+" -> "+ore.health.Sum());
-            LeaveOther(suit);
+            File.WriteAllText(Path.Combine(signals,"ore-state"),string.Join(",",ore.health.Select(v=>v.ToString()).ToArray()));
+        }
+        yield return AwaitLoot(()=>Has("ore-state") && ore.health.Any(v=>v==0) && File.ReadAllText(Path.Combine(signals,"ore-state"))==string.Join(",",ore.health.Select(v=>v.ToString()).ToArray()),"same broken mesh on "+role,45);
+        var meshes=(MeshRenderer[])AccessTools.Field(typeof(Drillable),"renderers").GetValue(ore);
+        if(meshes.Where((m,i)=>ore.health[i]==0).Any(m=>m.gameObject.activeSelf))throw new Exception("broken ore still visible");
+        string hold=File.ReadAllText(Path.Combine(signals,"ore-hold"));
+        yield return AwaitLoot(()=>View().items.Any(i=>i.owner=="B"+hold && ItemData.Type(i.kind)=="Titanium"),"titanium in shared suit hold",50);
+        Signal(role+"-ore-loot");
+        yield return AwaitLoot(()=>Has("host-ore-loot") && Has("guest-ore-loot"),"both see loot");
+        if(pilot)LeaveOther(suit);
+        int bagBefore=Inventory.main.container.GetCount(TechType.Titanium);
+        if(role=="host")File.WriteAllText(Path.Combine(signals,"ore-transfer"),View().items.First(i=>i.owner=="B"+hold && ItemData.Type(i.kind)=="Titanium").id);
+        yield return AwaitLoot(()=>Has("ore-transfer"),"one ore id");
+        string mined=File.ReadAllText(Path.Combine(signals,"ore-transfer"));
+        if(role=="guest"){
+            ReturnToWater(suit.storageContainer.transform.position+Vector3.right);
+            yield return new WaitForSecondsRealtime(1);
+            var item=View().items.Single(i=>i.id==mined);
+            AccessTools.Method(typeof(SharedStation),"Request").Invoke(SharedStation.Active,new object[]{hold,mined,item.version,"take"});
+        }
+        yield return AwaitLoot(()=>View().items.Any(i=>i.id==mined && i.owner.StartsWith("N")) && Inventory.main.container.GetCount(TechType.Titanium)==bagBefore+(role=="guest"?1:0),"single mined titanium transferred on "+role,45);
+        Signal(role+"-verified-ore-transfer");
+        if(role=="host"){
             Player.main.SetPosition(suit.transform.position+Vector3.right*2);
             if(!Inventory.AddOrSwap(suit.modules.GetItemInSlot(slot),Inventory.main.container))throw new Exception("host removal rejected");
         }
@@ -404,6 +502,17 @@ public partial class PairQA:BaseUnityPlugin
             yield return null;
         }
         if(role=="host" && Inventory.main.container.GetItems(drill).Single().item.GetComponent<UniqueIdentifier>().Id!=File.ReadAllText(Path.Combine(signals,"removed-drill-id")))throw new Exception("drill identity changed on reload");
+        var coords=File.ReadAllLines(Path.Combine(signals,"ore-start")).Select(float.Parse).ToArray();
+        var deposit=CraftData.GetPrefabForTechTypeAsync(TechType.DrillableTitanium,false);yield return deposit;
+        var ore=Instantiate(deposit.GetResult(),new Vector3(coords[0],coords[1],coords[2]),Quaternion.identity).GetComponent<Drillable>();
+        string expected=File.ReadAllText(Path.Combine(signals,"ore-state"));
+        yield return AwaitLoot(()=>ore.health!=null && string.Join(",",ore.health.Select(n=>n.ToString()).ToArray())==expected,"deposit survives reload",40);
+        var item=View().items.Single(i=>i.id==File.ReadAllText(Path.Combine(signals,"ore-transfer")));
+        if(!item.owner.StartsWith("N"))throw new Exception("mined titanium returned to suit on reload");
+        if(role=="guest"){
+            string native=SharedStation.NativeId(View().world,item);
+            if(!Inventory.main.container.GetItems(TechType.Titanium).Any(i=>i.item.GetComponent<UniqueIdentifier>().Id==native))throw new Exception("mined item missing on reload");
+        }
         Signal(role+"-drill-reloaded");
     }
     IEnumerator OtherVehicles(){
