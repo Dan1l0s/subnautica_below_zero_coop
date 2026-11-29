@@ -102,7 +102,8 @@ namespace BelowZeroDive
             foreach(var c in UnityEngine.Object.FindObjectsOfType<Hoverbike>())Register(c,TechType.Hoverbike);
             foreach(var c in UnityEngine.Object.FindObjectsOfType<Exosuit>())Register(c,TechType.Exosuit);
             foreach(var k in list.Where(pair=>!pair.Value.c).Select(pair=>pair.Key).ToArray())list.Remove(k);
-            catalogBytes=System.Text.Encoding.ASCII.GetBytes("-"+string.Join(";",list.Values.Select(v=>Row(v)+HullRow(v)+ArmRow(v)+ModulePower(v)).Concat(wrecks.Select(id=>"!"+id)).ToArray()));
+            RefreshFittings();
+            catalogBytes=System.Text.Encoding.ASCII.GetBytes("-"+string.Join(";",list.Values.Select(v=>Row(v)+HullRow(v)+ModulePower(v)).Concat(wrecks.Select(id=>"!"+id)).ToArray()));
         }
         readonly Dictionary<string,string> couplings=new Dictionary<string,string>();
         readonly Dictionary<string,bool> remotePower=new Dictionary<string,bool>();
@@ -268,6 +269,7 @@ namespace BelowZeroDive
             if(string.IsNullOrEmpty(currentWorld))return;world=currentWorld;
             AlignPilot();AdvanceCabMotion();
             if(host && !LargeWorldStreamer.main)return;
+            if(!host && Time.realtimeSinceStartup>=nextFittings){nextFittings=Time.realtimeSinceStartup+.4f;RefreshFittings();}
             if(!host && Time.realtimeSinceStartup>=nextCouplingCheck){ConnectModules();nextCouplingCheck=Time.realtimeSinceStartup+.1f;}
             if(braced!=null && (!passenger || !braced.c || !link.Visible || !(passenger.currentInterior is SeaTruckSegment) ||
                 passenger.GetMode()!=Player.Mode.Normal || passenger.cinematicModeActive || !RemotelyDriven(braced)))ReleasePassenger();
@@ -516,7 +518,6 @@ namespace BelowZeroDive
                         if(v.c!=riding)SetCabLights(v.c,f[4]);
                     }
                     if(IsModule(tech))ReadModulePower(v,values);
-                    if(tech==TechType.Exosuit && values.Length==3)ReceiveArms(v,values[2]);
                     ApplyHull(v);BindBins(f[0],v);if(v.c!=riding && v.id!=hostPilot && !(tech==TechType.Exosuit && v.c.GetComponent<Dockable>() && v.c.GetComponent<Dockable>().isDocked) && (!IsModule(tech)||f[3]=="-"))MoveCraft(v,p,q);}
                 else if(spawning.Add(f[0]))runner.StartCoroutine(Spawn(f[0],tech,p,q,world));
             }

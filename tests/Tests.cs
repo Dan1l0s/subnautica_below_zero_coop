@@ -80,6 +80,12 @@ class Tests {
     string guestDir=Path.Combine(root,"guest");
     var guest=new GuestEscrow(guestDir);
     string world=CargoStore.Id("host world"),boxId=box.Substring(1),token=CargoStore.Id("guest native salt");
+    string fittingId=CargoStore.Id("test fitting");
+    string fittingTarget="S"+CargoStore.Id("vehicle slot");
+    var fittingEscrow=new GuestEscrow(Path.Combine(root,"fitting-guest"));
+    fittingEscrow.Reserve(fittingId,world,fittingTarget,"ExosuitDrillArmModule!V!AgAAAAAAAAAA");
+    fittingEscrow=new GuestEscrow(Path.Combine(root,"fitting-guest"));
+    Check(fittingEscrow.Offers[fittingId].Box==fittingTarget && !fittingEscrow.Offers[fittingId].Done,"pending fitting destination survives restart before host acknowledgement");
     guest.Reserve(token,world,boxId,"Salt");guest=new GuestEscrow(guestDir);
     Check(!guest.Offers[token].Done && guest.Offers.Count==1,"guest restart after reserving native salt: same transfer pending");
     using(var db=new CargoStore(root)){Check(db.Move(token,"Salt","-",box,0),"host imports guest item");}

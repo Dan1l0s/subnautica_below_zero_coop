@@ -40,6 +40,14 @@ function Restore-CleanGuest {
 }
 try{
     foreach($job in $Jobs){if(!$job.proc.WaitForExit(30000)){throw 'Clean quit timed out'}}
+    if($env:DIVELINK_QA_DRILL_SLOT -eq '1'){
+        Start-Client host reload
+        Wait-Signal host-drill-world
+        Start-Client guest reload
+        Wait-Signal host-drill-reloaded
+        Wait-Signal guest-drill-reloaded
+        return
+    }
     if($SavedBuild){
         foreach($signal in 'saved-cabin-uid','host-loaded-saved-slot','guest-loaded-saved-slot','host-saved-train-pass','guest-saved-train-pass'){
             $previous=Join-Path $TestDir $signal

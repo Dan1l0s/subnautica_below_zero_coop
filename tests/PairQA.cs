@@ -138,6 +138,10 @@ public partial class PairQA:BaseUnityPlugin
         Signal(role+"-world");
         while(Fleet.Active==null||Construction.Active==null||Construction.Active.World==null)yield return null;
         Signal(role+"-ready");
+        if(Environment.GetEnvironmentVariable("DIVELINK_QA_FITTINGS")=="1"){yield return CheckVehicleUpgrades();yield break;}
+        if(Environment.GetEnvironmentVariable("DIVELINK_QA_DRILL_SLOT")=="1"){
+            if(phase=="reload")yield return ReloadDrill();else yield return OtherVehicles();yield break;
+        }
         if(Environment.GetEnvironmentVariable("DIVELINK_QA_CELL_LIGHT")=="1"){yield return CheckCellPair();yield break;}
         if(Environment.GetEnvironmentVariable("DIVELINK_QA_MODULE_USE")=="1"){yield return UseTrainModules();yield break;}
         if(Environment.GetEnvironmentVariable("DIVELINK_QA_NATIVE_BUILD")=="1"){yield return BuilderRoundTrip();yield break;}
@@ -254,40 +258,153 @@ public partial class PairQA:BaseUnityPlugin
         while(!Has("guest-repaired-hull")||!Has("host-repaired-hull"))yield return null;
     }
     IEnumerator CheckSharedDrillArm(Exosuit suit){
-        yield return AwaitLoot(()=>suit && suit.modules!=null,"suit equipment on "+role);
-        var slots=new List<string>();
-        suit.modules.GetSlots(EquipmentType.ExosuitArm,slots);
-        string slot=slots.OrderBy(id=>id,StringComparer.Ordinal).First();
         var drill=TechType.ExosuitDrillArmModule;
-        if(suit.modules.GetItemInSlot(slot)!=null)throw new Exception("Expected empty arm slot "+slot);
-        Signal(role+"-arm-slot-empty");
-        yield return AwaitLoot(()=>Has("host-arm-slot-empty") && Has("guest-arm-slot-empty"),"matching empty suits",60);
-        if(role=="host"){
-            var request=CraftData.GetPrefabForTechTypeAsync(drill,false);yield return request;
-            var item=CraftData.InstantiateFromPrefab(request.GetResult(),drill,true).GetComponent<Pickupable>();
-            item.Pickup(false);
-            if(!suit.modules.AddItem(slot,new InventoryItem(item),false))throw new Exception("Native equipment rejected drill");
-            Signal("host-installed-drill");
-        }
-        yield return AwaitLoot(()=>Has("host-installed-drill"),"host installed drill",60);
-        float until=Time.realtimeSinceStartup+12;
-        while(Time.realtimeSinceStartup<until)yield return null;
-        var observed=suit.modules.GetItemInSlot(slot);
-        string kind=observed==null?"empty":observed.item.GetTechType().ToString();
-        File.WriteAllText(Path.Combine(signals,role+"-drill-observation"),slot+"="+kind);
-        yield return AwaitLoot(()=>Has("host-drill-observation") && Has("guest-drill-observation"),"two equipment observations");
-        if(kind!=drill.ToString())throw new Exception("Missing shared drill on "+role+": "+slot+"="+kind);
+        yield return AwaitLoot(()=>suit && suit.modules!=null,"equipment");
+        var slots=new List<string>();suit.modules.GetSlots(EquipmentType.ExosuitArm,slots);
+        string slot=slots.OrderBy(s=>s,StringComparer.Ordinal).First();
+        Player.main.SetPosition(suit.transform.position+Vector3.right*2);
+        Signal(role+"-at-suit");
+        yield return AwaitLoot(()=>Has("guest-at-suit") && Has("host-at-suit"),"both divers beside suit",90);
         if(role=="guest"){
-            if(suit.modules.RemoveItem(slot,false,false)!=null)throw new Exception("Guest extracted mirrored equipment");
-            Signal("guest-checked-drill");
-        }else{
-            yield return AwaitLoot(()=>Has("guest-checked-drill"),"guest observed equipped drill");
-            var removed=suit.modules.RemoveItem(slot,false,false);
-            if(removed==null || removed.item.GetTechType()!=drill)throw new Exception("Host could not remove drill");
-            Destroy(removed.item.gameObject);
+            var prefab=CraftData.GetPrefabForTechTypeAsync(drill,false);yield return prefab;
+            var pickup=CraftData.InstantiateFromPrefab(prefab.GetResult(),drill,true).GetComponent<Pickupable>();
+            if(!Inventory.main.Pickup(pickup,false))throw new Exception("drill pickup");
+            var item=Inventory.main.container.GetItems(drill).Single();
+            if(!Inventory.AddOrSwap(item,suit.modules,slot))throw new Exception("guest install rejected");
         }
-        yield return AwaitLoot(()=>suit.modules.GetItemInSlot(slot)==null,"drill removed on "+role,30);
+        yield return AwaitLoot(()=>suit.modules.GetTechTypeInSlot(slot)==drill,"mounted drill on "+role,50);
+        Signal(role+"-installed");
+        yield return AwaitLoot(()=>Has("guest-installed") && Has("host-installed"),"both equipped");
+        if(role=="guest"){
+            Player.main.SetPosition(suit.transform.position+Vector3.right*2);
+            if(!Inventory.AddOrSwap(suit.modules.GetItemInSlot(slot),Inventory.main.container))throw new Exception("guest removal rejected");
+        }
+        yield return AwaitLoot(()=>suit.modules.GetTechTypeInSlot(slot)==TechType.None && Inventory.main.container.GetCount(drill)==(role=="guest"?1:0),"guest removed drill",50);
+        Signal(role+"-saw-empty-slot");
+        yield return AwaitLoot(()=>Has("guest-saw-empty-slot") && Has("host-saw-empty-slot"),"both saw guest removal");
+        if(role=="guest"){
+            Player.main.SetPosition(suit.transform.position+Vector3.right*2);
+            if(!Inventory.AddOrSwap(Inventory.main.container.GetItems(drill).Single(),suit.modules,slot))throw new Exception("guest refit rejected");
+        }
+        yield return AwaitLoot(()=>suit.modules.GetTechTypeInSlot(slot)==drill,"refitted drill",50);
+        Signal(role+"-refitted");
+        yield return AwaitLoot(()=>Has("host-refitted") && Has("guest-refitted"),"both observed refit",60);
+        if(role=="host"){
+            foreach(var socket in suit.GetComponentsInChildren<EnergyMixin>(true))
+                if(!socket.GetBatteryGameObject())yield return socket.SetBatteryAsync(TechType.PowerCell,1,new TaskResult<InventoryItem>());
+            BoardOther(suit);
+            yield return AwaitLoot(()=>suit.GetPilotingMode() && suit.GetComponentInChildren<ExosuitDrillArm>(),"pilot and drill");
+            var arm=suit.GetComponentInChildren<ExosuitDrillArm>();
+            var prefab=CraftData.GetPrefabForTechTypeAsync(TechType.DrillableTitanium,false);yield return prefab;
+            var cam=MainCamera.camera.transform;
+            var ore=Instantiate(prefab.GetResult(),cam.position+cam.forward*3,Quaternion.identity).GetComponent<Drillable>();
+            yield return null;
+            float initial=ore.health.Sum(),cooldown=0;
+            ((IExosuitArm)arm).OnUseDown(out cooldown);
+            float until=Time.realtimeSinceStartup+12;
+            while(ore.health.Sum()>=initial && Time.realtimeSinceStartup<until){
+                var piece=ore.GetComponentsInChildren<Collider>().First(c=>c.enabled && !c.isTrigger);
+                ore.transform.position+=cam.position+cam.forward*3-piece.bounds.center;
+                Physics.SyncTransforms();
+                AccessTools.Method(typeof(ExosuitDrillArm),"OnHit").Invoke(arm,null);
+                yield return null;
+            }
+            ((IExosuitArm)arm).OnUseUp(out cooldown);
+            if(ore.health.Sum()>=initial)throw new Exception("ore took no drill damage pilot="+suit.CanPilot()+" active="+suit.GetPilotingMode()+" health="+initial+" camera="+cam.position+" ore="+ore.transform.position);
+            File.WriteAllText(Path.Combine(signals,"ore-damage"),initial+" -> "+ore.health.Sum());
+            LeaveOther(suit);
+            Player.main.SetPosition(suit.transform.position+Vector3.right*2);
+            if(!Inventory.AddOrSwap(suit.modules.GetItemInSlot(slot),Inventory.main.container))throw new Exception("host removal rejected");
+        }
+        yield return AwaitLoot(()=>suit.modules.GetTechTypeInSlot(slot)==TechType.None && Inventory.main.container.GetCount(drill)==(role=="host"?1:0),"removed drill on "+role,50);
+        if(role=="host")File.WriteAllText(Path.Combine(signals,"removed-drill-id"),Inventory.main.container.GetItems(drill).Single().item.GetComponent<UniqueIdentifier>().Id);
+        Signal(role+"-transferred-drill");
+        yield return AwaitLoot(()=>Has("host-transferred-drill") && Has("guest-transferred-drill"),"both observed final inventory",60);
+        yield return SaveNativeCheckpoint(new Texture2D(2,2));
+        Signal(role+"-pass");Application.Quit();
+    }
+    IEnumerator CheckVehicleUpgrades(){
+        yield return AwaitLoot(()=>Has("host-ready") && Has("guest-ready"),"both upgrade clients",90);
+        var vehicles=new[]{TechType.Exosuit,TechType.SeaTruck,TechType.Hoverbike};
+        var upgrades=new[]{TechType.ExosuitThermalReactorModule,TechType.SeaTruckUpgradeHorsePower,TechType.HoverbikeJumpModule};
+        for(int i=0;i<vehicles.Length;i++){
+            var type=vehicles[i];var upgrade=upgrades[i];string marker="upgrade-"+type;
+            if(role=="host"){
+                var prefab=CraftData.GetPrefabForTechTypeAsync(type,false);yield return prefab;
+                var obj=Instantiate(prefab.GetResult(),site+Vector3.right*(3+i*8),Quaternion.identity);
+                var rb=obj.GetComponentInChildren<Rigidbody>();if(rb)rb.isKinematic=true;
+                LargeWorldEntity.Register(obj);
+                File.WriteAllText(Path.Combine(signals,marker+"-id"),obj.GetComponent<PrefabIdentifier>().Id);
+            }
+            yield return AwaitLoot(()=>Has(marker+"-id"),"spawn "+type);
+            string raw=File.ReadAllText(Path.Combine(signals,marker+"-id"));
+            if(role=="guest")raw=new Guid(CargoStore.Id(View().world+"craft"+CargoStore.Id(raw))).ToString("D");
+            UniqueIdentifier uid=null;
+            yield return AwaitLoot(()=>UniqueIdentifier.TryGetIdentifier(raw,out uid) && uid,"shared "+type,60);
+            Equipment eq=null;
+            yield return AwaitLoot(()=>{
+                if(type==TechType.Exosuit)eq=uid.GetComponentInChildren<Exosuit>().modules;
+                if(type==TechType.SeaTruck)eq=uid.GetComponentInChildren<SeaTruckUpgrades>().modules;
+                if(type==TechType.Hoverbike)eq=uid.GetComponentInChildren<Hoverbike>().modules;
+                return eq!=null;
+            },"upgrade slots");
+            string slot=null;if(!eq.GetCompatibleSlot(TechData.GetEquipmentType(upgrade),out slot))throw new Exception("missing compatible slot");
+            ReturnToWater(uid.transform.position+Vector3.right*2);yield return new WaitForSecondsRealtime(1);
+            bool installer=(i==1)==(role=="host");
+            if(installer){
+                var asset=CraftData.GetPrefabForTechTypeAsync(upgrade,false);yield return asset;
+                var pickup=CraftData.InstantiateFromPrefab(asset.GetResult(),upgrade,true).GetComponent<Pickupable>();
+                if(!Inventory.main.Pickup(pickup,false) || !Inventory.AddOrSwap(Inventory.main.container.GetItems(upgrade).Single(),eq,slot))throw new Exception("upgrade install rejected: "+type);
+            }
+            yield return AwaitLoot(()=>eq.GetTechTypeInSlot(slot)==upgrade,"installed "+upgrade,50);
+            Signal(role+"-"+marker+"-installed");
+            yield return AwaitLoot(()=>Has("host-"+marker+"-installed") && Has("guest-"+marker+"-installed"),"both saw "+upgrade);
+            ReturnToWater(uid.transform.position+Vector3.right*2);yield return new WaitForSecondsRealtime(1);
+            if(!installer && !Inventory.AddOrSwap(eq.GetItemInSlot(slot),Inventory.main.container))throw new Exception("upgrade removal rejected: "+type);
+            yield return AwaitLoot(()=>eq.GetTechTypeInSlot(slot)==TechType.None && Inventory.main.container.GetCount(upgrade)==(installer?0:1),"single "+upgrade,50);
+            Signal(role+"-"+marker+"-removed");
+            yield return AwaitLoot(()=>Has("host-"+marker+"-removed") && Has("guest-"+marker+"-removed"),"both completed "+type);
+            if(type==TechType.Hoverbike)yield return RaceVehicleSlot(eq,slot,uid.transform);
+        }
         Signal(role+"-pass");
+    }
+    IEnumerator RaceVehicleSlot(Equipment equipment,string slot,Transform vehicle){
+        var tech=TechType.HoverbikeIceWormReductionModule;
+        var asset=CraftData.GetPrefabForTechTypeAsync(tech,false);yield return asset;
+        var pickup=CraftData.InstantiateFromPrefab(asset.GetResult(),tech,true).GetComponent<Pickupable>();
+        if(!Inventory.main.Pickup(pickup,false))throw new Exception("race pickup");
+        ReturnToWater(vehicle.position+Vector3.right*2);
+        Signal(role+"-race-ready");
+        yield return AwaitLoot(()=>Has("guest-race-ready") && Has("host-race-ready"),"both have a separate module");
+        Inventory.AddOrSwap(Inventory.main.container.GetItems(tech).Single(),equipment,slot);
+        yield return AwaitLoot(()=>equipment.GetTechTypeInSlot(slot)==tech,"one mounted module");
+        // Give a losing guest offer time to return through normal inventory delivery.
+        float stable=Time.realtimeSinceStartup+6;while(Time.realtimeSinceStartup<stable)yield return null;
+        File.WriteAllText(Path.Combine(signals,role+"-race-bag"),Inventory.main.container.GetCount(tech).ToString());
+        yield return AwaitLoot(()=>Has("guest-race-bag") && Has("host-race-bag"),"both counted race results");
+        if(int.Parse(File.ReadAllText(Path.Combine(signals,"guest-race-bag")))+int.Parse(File.ReadAllText(Path.Combine(signals,"host-race-bag")))!=1)throw new Exception("competing deposits lost or duplicated a module");
+        ReturnToWater(vehicle.position+Vector3.right*2);
+        Inventory.AddOrSwap(equipment.GetItemInSlot(slot),Inventory.main.container);
+        yield return AwaitLoot(()=>equipment.GetTechTypeInSlot(slot)==TechType.None,"race slot emptied",45);
+        stable=Time.realtimeSinceStartup+6;while(Time.realtimeSinceStartup<stable)yield return null;
+        File.WriteAllText(Path.Combine(signals,role+"-race-final"),Inventory.main.container.GetCount(tech).ToString());
+        yield return AwaitLoot(()=>Has("guest-race-final") && Has("host-race-final"),"both counted withdrawals");
+        if(int.Parse(File.ReadAllText(Path.Combine(signals,"host-race-final")))+int.Parse(File.ReadAllText(Path.Combine(signals,"guest-race-final")))!=2)throw new Exception("competing withdrawals changed total module count");
+    }
+    IEnumerator ReloadDrill(){
+        var drill=TechType.ExosuitDrillArmModule;
+        yield return AwaitLoot(()=>FindObjectsOfType<Exosuit>().Any(s=>s && s.modules!=null) && View()!=null,"saved suit",75);
+        var suit=FindObjectsOfType<Exosuit>().First(s=>s && s.modules!=null);
+        Signal(role+"-drill-world");
+        yield return AwaitLoot(()=>Has("guest-drill-world") && Has("host-drill-world"),"both rejoined worlds",90);
+        var slots=new List<string>();suit.modules.GetSlots(EquipmentType.ExosuitArm,slots);
+        float until=Time.realtimeSinceStartup+8;
+        while(Time.realtimeSinceStartup<until){
+            if(slots.Any(s=>suit.modules.GetTechTypeInSlot(s)==drill) || Inventory.main.container.GetCount(drill)!=(role=="host"?1:0))throw new Exception("drill duplicated or missing after restart");
+            yield return null;
+        }
+        if(role=="host" && Inventory.main.container.GetItems(drill).Single().item.GetComponent<UniqueIdentifier>().Id!=File.ReadAllText(Path.Combine(signals,"removed-drill-id")))throw new Exception("drill identity changed on reload");
+        Signal(role+"-drill-reloaded");
     }
     IEnumerator OtherVehicles(){
         yield return EquipDiveTank();

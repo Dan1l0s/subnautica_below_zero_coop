@@ -79,7 +79,7 @@ namespace BelowZeroDive
                 else {
                     Clean(Inventory.main.container,false,"",0);
                     if(view!=null && link.Visible && command=="."){
-                        var offer=escrow.Offers.Values.FirstOrDefault(o=>!o.Done && o.World==view.world && (CargoStore.DropOwner(o.Box)||(Together&&o.Box==link.PeerProfile)||view.boxes.Any(b=>b.id==o.Box && Range(BoxPosition(b))<=25)));
+                        var offer=escrow.Offers.Values.FirstOrDefault(o=>!o.Done && o.World==view.world && (GuestEscrow.Fitting(o.Box)||CargoStore.DropOwner(o.Box)||(Together&&o.Box==link.PeerProfile)||view.boxes.Any(b=>b.id==o.Box && Range(BoxPosition(b))<=25)));
                         if(offer!=null)SendOffer(offer,offer.Box);
                     }
                 }
@@ -196,7 +196,7 @@ namespace BelowZeroDive
             if(f.Length!=6||!CargoStore.Identifier(f[0])||f[1]!=store.World||!int.TryParse(f[4],out v))return;
             if(response.StartsWith(f[0]+",",StringComparison.Ordinal))return;
             response=f[0]+",no";
-            if(GroundCommand(diver,f,v,pos) || FriendCommand(diver,f,v))return;
+            if(FittingCommand(diver,f,v,pos) || GroundCommand(diver,f,v,pos) || FriendCommand(diver,f,v))return;
             if(f[5]=="dismantle" && Construction.Active!=null && view!=null){
                 var furniture=view.boxes.FirstOrDefault(b=>b.id==f[2] && b.capacity==0 && !string.IsNullOrEmpty(b.raw));
                 UniqueIdentifier uid;

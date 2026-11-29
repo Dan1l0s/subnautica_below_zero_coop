@@ -21,9 +21,17 @@ namespace BelowZeroDive {
             var lights=craft.GetComponentInChildren<SeaTruckLights>(true);
             if(lights)lights.lightsActive=setting=="1";
         }
-        static string[] ArmSlots(Equipment eq){
-            var slots=new List<string>();eq.GetSlots(EquipmentType.ExosuitArm,slots);
-            return slots.OrderBy(slot=>slot,StringComparer.Ordinal).ToArray();
+        static Equipment Loadout(Component vehicle){
+            var suit=vehicle as Exosuit;if(suit)return suit.modules;
+            var truck=vehicle as SeaTruckMotor;if(truck && truck.upgrades)return truck.upgrades.modules;
+            var bike=vehicle as Hoverbike;return bike?bike.modules:null;
+        }
+        static readonly EquipmentType[] fittingTypes={EquipmentType.ExosuitArm,EquipmentType.ExosuitModule,EquipmentType.SeaTruckModule,EquipmentType.HoverbikeModule,EquipmentType.VehicleModule};
+        static string[] Slots(Equipment equipment){
+            var slots=new List<string>();
+            var group=new List<string>();
+            foreach(var type in fittingTypes){equipment.GetSlots(type,group);slots.AddRange(group);}
+            return slots.Distinct().OrderBy(slot=>slot,StringComparer.Ordinal).ToArray();
         }
         readonly Dictionary<SeaTruckTeleporter,bool> teleportBuilt=new Dictionary<SeaTruckTeleporter,bool>();
         internal bool TeleportBuilt(SeaTruckTeleporter tele,ref bool result){
@@ -51,44 +59,45 @@ namespace BelowZeroDive {
             }
             if(relay){cabRelays[relay]=craft.id;remotePower[craft.id]=values[2]=="1";}
         }
-        static string ArmRow(Craft craft){
-            var suit=craft.c as Exosuit;if(!suit || suit.modules==null)return "";
-            return "/"+string.Join(":",ArmSlots(suit.modules).Select(slot=>((int)suit.modules.GetTechTypeInSlot(slot)).ToString()).ToArray());
+        static string FittingsRow(Craft craft){
+            var eq=Loadout(craft.c);if(eq==null)return "";
+            return "/"+string.Join(":",Slots(eq).Select(slot=>((int)eq.GetTechTypeInSlot(slot)).ToString()).ToArray());
         }
-        readonly Dictionary<Equipment,string> desiredArms=new Dictionary<Equipment,string>();
+        readonly Dictionary<Equipment,string> desiredFittings=new Dictionary<Equipment,string>();
         readonly HashSet<Equipment> fitting=new HashSet<Equipment>();
-        Equipment applyingArm;
-        internal bool LockedArm(Equipment eq,string slot){
-            return !host && eq!=applyingArm && desiredArms.ContainsKey(eq) && Equipment.GetSlotType(slot)==EquipmentType.ExosuitArm;
+        Equipment applyingFitting;
+        internal bool LockedFitting(Equipment eq,string slot){
+            return eq!=applyingFitting && desiredFittings.ContainsKey(eq) && Array.IndexOf(fittingTypes,Equipment.GetSlotType(slot))>=0;
         }
-        void ReceiveArms(Craft craft,string specification){
-            var suit=craft.c as Exosuit;if(!suit || suit.modules==null)return;
-            var eq=suit.modules;desiredArms[eq]=specification;
-            if(fitting.Contains(eq) || ArmRow(craft)=="/"+specification)return;
-            fitting.Add(eq);runner.StartCoroutine(FitArms(suit,eq,specification));
+        void ReceiveFittings(Craft craft,string specification){
+            var eq=Loadout(craft.c);if(eq==null)return;
+            desiredFittings[eq]=specification;
+            if(fitting.Contains(eq) || FittingsRow(craft)=="/"+specification)return;
+            fitting.Add(eq);runner.StartCoroutine(ApplyFittings(craft,eq,specification));
         }
-        IEnumerator FitArms(Exosuit suit,Equipment eq,string specification){
+        IEnumerator ApplyFittings(Craft craft,Equipment eq,string specification){
             try{
-                var slots=ArmSlots(eq);var types=specification.Split(':');if(types.Length!=slots.Length)yield break;
+                var slots=Slots(eq);var types=specification.Split(':');if(types.Length!=slots.Length)yield break;
                 for(int i=0;i<slots.Length;i++){
                     string slot=slots[i];int value;if(!int.TryParse(types[i],out value))yield break;
                     var tech=(TechType)value;if(eq.GetTechTypeInSlot(slot)==tech)continue;
                     GameObject prefab=null;
                     if(tech!=TechType.None){
-                        if(TechData.GetEquipmentType(tech)!=EquipmentType.ExosuitArm)yield break;
+                        if(!Equipment.IsCompatible(TechData.GetEquipmentType(tech),Equipment.GetSlotType(slot)))yield break;
                         var asset=CraftData.GetPrefabForTechTypeAsync(tech,false);yield return asset;
                         prefab=asset.GetResult();if(!prefab)yield break;
                     }
-                    if(closed || !suit || desiredArms[eq]!=specification)yield break;
-                    applyingArm=eq;
+                    if(closed || !craft.c || desiredFittings[eq]!=specification)yield break;
+                    applyingFitting=eq;
                     try{
                         var old=eq.RemoveItem(slot,false,false);if(old!=null)UnityEngine.Object.Destroy(old.item.gameObject);
                         if(prefab){
                             var obj=CraftData.InstantiateFromPrefab(prefab,tech,true);
-                            var pickup=obj.GetComponent<Pickupable>();pickup.Pickup(false);
+                            var pickup=obj.GetComponent<Pickupable>();if(host)pickup.GetComponent<UniqueIdentifier>().Id=ProjectionId(craft.id,slot);
+                            pickup.Pickup(false);
                             if(!eq.AddItem(slot,new InventoryItem(pickup),false))UnityEngine.Object.Destroy(obj);
                         }
-                    }finally{applyingArm=null;}
+                    }finally{applyingFitting=null;}
                 }
             }finally{fitting.Remove(eq);}
         }
@@ -106,11 +115,11 @@ namespace BelowZeroDive {
         static bool Prefix(PowerRelay __instance,ref bool __result){return Fleet.Active==null || Fleet.Active.RelayPower(__instance,ref __result);}
     }
     [HarmonyPatch(typeof(Equipment),"AddItem",new[]{typeof(string),typeof(InventoryItem),typeof(bool)})]
-    static class GuardCopiedArmInstall{
-        static bool Prefix(Equipment __instance,string __0){return Fleet.Active==null || !Fleet.Active.LockedArm(__instance,__0);}
+    static class GuardFittingInstall{
+        static bool Prefix(Equipment __instance,string __0){return Fleet.Active==null || !Fleet.Active.LockedFitting(__instance,__0);}
     }
     [HarmonyPatch(typeof(Equipment),"RemoveItem",new[]{typeof(string),typeof(bool),typeof(bool)})]
-    static class GuardCopiedArmRemoval{
-        static bool Prefix(Equipment __instance,string __0){return Fleet.Active==null || !Fleet.Active.LockedArm(__instance,__0);}
+    static class GuardFittingRemoval{
+        static bool Prefix(Equipment __instance,string __0){return Fleet.Active==null || !Fleet.Active.LockedFitting(__instance,__0);}
     }
 }
