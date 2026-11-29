@@ -12,7 +12,7 @@ try{
     $form.Show()
     $byCaption=@{}
     foreach($control in $form.Controls){$byCaption[$control.Text]=$control}
-    if(!$byCaption['GitHub проекта'].Visible -or !$byCaption['Запустить игру'].Visible -or $byCaption['Обновить сейчас'].Visible -or $byCaption['Обновить самому'].Visible){throw 'Unexpected launch screen'}
+    if(!$byCaption['Проверить обновления'].Enabled -or !$byCaption['Проверить обновления'].Visible -or !$byCaption['GitHub проекта'].Visible -or !$byCaption['Запустить игру'].Visible -or $byCaption['Обновить сейчас'].Visible -or $byCaption['Обновить самому'].Visible){throw 'Unexpected launch screen'}
     if(@($form.Controls | Where-Object {$_ -is [Windows.Forms.TextBox]}).Count -ne 1){throw 'Unexpected session field in launcher'}
     $repo='Dan1l0s/subnautica_below_zero_coop'
     $asset=@{name='DiveLink-Setup-99.1.exe';size=1;digest='sha256:'+('0'*64);browser_download_url="https://github.com/$repo/releases/download/v99.1/DiveLink-Setup-99.1.exe"}

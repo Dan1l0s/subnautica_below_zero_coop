@@ -33,4 +33,12 @@ jobs:
       - name: Publish installer
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" "DiveLink-Setup-${GITHUB_REF_NAME#v}.exe" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "Dive Link ${GITHUB_REF_NAME#v}"
+        shell: bash
+        run: |
+          file="DiveLink-Setup-${GITHUB_REF_NAME#v}.exe"
+          digest="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+          jq -n --arg tag "$GITHUB_REF_NAME" --arg name "$file" --arg digest "$digest" \
+            --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$file" \
+            --argjson size "$(stat -c %s "$file")" \
+            '{tag_name:$tag,draft:false,prerelease:false,assets:[{name:$name,digest:$digest,size:$size,browser_download_url:$url}]}' > update.json
+          gh release create "$GITHUB_REF_NAME" "$file" update.json --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "Dive Link ${GITHUB_REF_NAME#v}"

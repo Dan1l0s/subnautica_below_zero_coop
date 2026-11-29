@@ -12,7 +12,24 @@ internal class Launcher : Form
     readonly TextBox game=new TextBox();
     readonly Label info=new Label();
     readonly Button update=new Button{Visible=false},manual=new Button{Visible=false};
+    readonly Button check=new Button();
     ReleaseUpdate available;
+    async System.Threading.Tasks.Task CheckUpdates(string repository){
+        if(!check.Enabled)return;
+        check.Enabled=false;info.Text="Проверяю обновления…";
+        try{
+            var candidate=await ReleaseUpdate.Check(repository);
+            if(IsDisposed || Disposing)return;
+            if(candidate==null){
+                available=null;update.Visible=manual.Visible=false;
+                info.Text="Установлена актуальная версия "+ReleaseUpdate.Current+".";
+            }else ShowUpdate(candidate);
+        }catch(Exception ex){
+            if(IsDisposed || Disposing)return;
+            info.Text=ex is IOException?ex.Message:"Не удалось связаться с GitHub. Можно повторить проверку или открыть релизы.";
+            manual.Visible=repository.Length>0;
+        }finally{if(!IsDisposed && !Disposing)check.Enabled=true;}
+    }
     void ShowUpdate(ReleaseUpdate candidate){
         if(IsDisposed || candidate==null)return;
         available=candidate;
@@ -47,12 +64,10 @@ internal class Launcher : Form
         project.LinkClicked+=(s,e)=>OpenWeb("https://github.com/"+repository);
         Add(update,"Обновить сейчас",338,415,228,35);
         Add(manual,"Обновить самому",577,415,228,35);
-        if(!preview)Shown+=async (sender,args)=>{
-            try{
-                ShowUpdate(await ReleaseUpdate.Check(repository));
-            }catch(Exception ex){Debug.WriteLine(ex.Message);}
-        };
-        manual.Click+=(s,e)=>OpenWeb(available.ReleasePage);
+        Add(check,"Проверить обновления",338,21,208,32);
+        check.Click+=async (sender,args)=>await CheckUpdates(repository);
+        if(!preview)Shown+=async (sender,args)=>await CheckUpdates(repository);
+        manual.Click+=(s,e)=>OpenWeb(available==null?"https://github.com/"+repository+"/releases/latest":available.ReleasePage);
         update.Click+=async (sender,args)=>{
             update.Enabled=false;
             try{

@@ -27,18 +27,39 @@ internal sealed class ReleaseUpdate {
         client.DefaultRequestHeaders.UserAgent.ParseAdd("DiveLink/"+Current);return client;
     }
     internal static async Task<ReleaseUpdate> Check(string repository){
-        if(!Regex.IsMatch(repository,@"\A[A-Za-z0-9-]+/[A-Za-z0-9_.-]+\z"))return null;
-        var json=await http.GetStringAsync("https://api.github.com/repos/"+repository+"/releases/latest");
-        return Select(json,repository);
+        if(!Regex.IsMatch(repository,@"\A[A-Za-z0-9-]+/[A-Za-z0-9_.-]+\z"))throw new InvalidDataException("Не задан репозиторий обновлений.");
+        string url="https://github.com/"+repository+"/releases/latest/download/update.json";
+        using(var response=await http.GetAsync(url)){
+            if(response.StatusCode!=System.Net.HttpStatusCode.NotFound){
+                response.EnsureSuccessStatusCode();
+                return Read(await response.Content.ReadAsStringAsync(),repository);
+            }
+        }
+        // Older releases were published without a manifest.
+        using(var response=await http.GetAsync("https://api.github.com/repos/"+repository+"/releases/latest")){
+            if((int)response.StatusCode==403 || (int)response.StatusCode==429)throw new IOException("GitHub ограничил доступ. Повторите позже или откройте релизы.");
+            response.EnsureSuccessStatusCode();
+            return Read(await response.Content.ReadAsStringAsync(),repository);
+        }
+    }
+    internal static ReleaseUpdate Read(string json,string repository){
+        bool current;
+        var update=SelectRelease(json,repository,out current);
+        if(update==null && !current)throw new InvalidDataException("Не удалось проверить данные релиза.");
+        return update;
     }
     internal static ReleaseUpdate Select(string json,string repository){
+        bool current;return SelectRelease(json,repository,out current);
+    }
+    static ReleaseUpdate SelectRelease(string json,string repository,out bool upToDate){
+        upToDate=false;
         var release=new JavaScriptSerializer().Deserialize<Release>(json);
         if(release==null || release.draft || release.prerelease || release.tag_name==null || release.assets==null)return null;
         var match=Regex.Match(release.tag_name,@"\Av?(\d+\.\d+(?:\.\d+)?)\z");
         Version version;
         if(!match.Success || !Version.TryParse(match.Groups[1].Value,out version))return null;
         var current=new Version(Current);
-        if(new Version(version.Major,version.Minor,Math.Max(version.Build,0))<=new Version(current.Major,current.Minor,Math.Max(current.Build,0)))return null;
+        if(new Version(version.Major,version.Minor,Math.Max(version.Build,0))<=new Version(current.Major,current.Minor,Math.Max(current.Build,0))){upToDate=true;return null;}
         string name="DiveLink-Setup-"+version+".exe";
         string url="https://github.com/"+repository+"/releases/download/"+release.tag_name+"/"+name;
         var asset=release.assets.SingleOrDefault(a=>a!=null && a.name==name && a.browser_download_url==url &&

@@ -16,7 +16,9 @@ class UpdateCheck {
             name="DiveLink-Setup-"+next+".exe",digest="sha256:"+hash,size=bytes.Length,
             browser_download_url="https://github.com/"+repo+"/releases/download/v"+next+"/DiveLink-Setup-"+next+".exe"}}};
         var json=new JavaScriptSerializer().Serialize(release);
-        var update=ReleaseUpdate.Select(json,repo);
+        if(ReleaseUpdate.Read(json.Replace(next,ReleaseUpdate.Current),repo)!=null)throw new Exception("Current release offered");
+        try{ReleaseUpdate.Read(json.Replace(hash,"bad"),repo);throw new Exception("Broken manifest reported as current");}catch(InvalidDataException){}
+        var update=ReleaseUpdate.Read(json,repo);
         if(update==null || update.VersionText!=next || update.ReleasePage!="https://github.com/"+repo+"/releases/tag/v"+next)throw new Exception("Missing update or release page");
         update.Verify(bytes);
         bytes[0]^=1;
