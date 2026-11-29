@@ -365,9 +365,8 @@ namespace BelowZeroDive
             if(controller && controller.enabled)controller.Move(Vector3.zero);
             Physics.SyncTransforms();
         }
-        // Steam 53872 moves Player_Attach forward when the steering animation is culled.
-        // The deployed main-cab seat is fixed relative to the cab even in this pose.
-        static readonly Vector3 driverCabPoint=new Vector3(.07f,.055f,.90f);
+        // Seated torso relative to the midpoint of the two steering grips on the main cab.
+        static readonly Vector3 torsoFromGrips=new Vector3(0,.10f,-.32f);
         SeaTruckMotor pilotSeat;
         float pilotEndedAt=-1;
         Animator activeCabAnimator;
@@ -393,7 +392,8 @@ namespace BelowZeroDive
                 if(cab==riding)AccessTools.Method(typeof(SeaTruckSegment),"UpdateKinematicState").Invoke(cab.truckSegment,null);
             }
         }
-        internal void AlignPilot(){
+        RootMotion.FinalIK.FullBodyBipedIK pilotIK;
+        internal void AlignPilot(bool rendering=false){
             var player=Player.main;
             if(!player || !player.inSeatruckPilotingChair || player.GetMode()!=Player.Mode.LockedPiloting){
                 if(mutedPilotBody || mutedPilotController)RestorePilotCollisions();
@@ -423,6 +423,7 @@ namespace BelowZeroDive
             if(!pilotSeat || !pilotSeat.IsPiloted())return;
             var seat=pilotSeat.pilotPosition;
             if(player.transform.parent!=seat)player.transform.SetParent(seat,true);
+            if(Inventory.main && Inventory.main.GetHeldTool())Inventory.main.quickSlots.DeselectImmediate();
             var body=player.rigidBody;
             if(body && body.isKinematic && body.detectCollisions){
                 mutedPilotBody=body;body.detectCollisions=false;
@@ -431,8 +432,18 @@ namespace BelowZeroDive
             if(controller && controller.enabled){
                 mutedPilotController=controller;controller.enabled=false;
             }
-            player.transform.position=pilotSeat.transform.TransformPoint(driverCabPoint);
-            player.transform.rotation=pilotSeat.transform.rotation;
+            var cabFrame=pilotSeat.transform;
+            var gripCenter=(pilotSeat.leftHandTarget.position+pilotSeat.rightHandTarget.position)*.5f;
+            var torso=gripCenter+cabFrame.TransformVector(torsoFromGrips);
+            player.transform.SetPositionAndRotation(torso,cabFrame.rotation);
+            // Physics and cab animation can move the grips after the native arm solve.
+            // Resolve the same effectors against their final transforms for the rendered frame.
+            if(rendering && !pilotSeat.truckSegment.underCreatureAttack){
+                if(!pilotIK)pilotIK=player.GetComponentInChildren<RootMotion.FinalIK.FullBodyBipedIK>();
+                if(pilotIK && pilotIK.isActiveAndEnabled && pilotIK.solver.initiated &&
+                    pilotIK.solver.leftHandEffector.target==pilotSeat.leftHandTarget &&
+                    pilotIK.solver.rightHandEffector.target==pilotSeat.rightHandTarget)pilotIK.solver.Update();
+            }
         }
         public void FollowFloor(){
             AlignPilot();

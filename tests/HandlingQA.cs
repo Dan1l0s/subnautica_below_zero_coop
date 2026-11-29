@@ -20,7 +20,19 @@ public partial class PairQA {
         internal string firstPose,worstPose;
         float worst;
         internal float totalYaw,nearOutside,renderEye;
-        internal int renderCount;
+        internal int renderCount, gripFrames;
+        internal SeaTruckMotor driverCab;
+        internal float maxGripError, maxGripStep;
+        Vector3 lastLeft, lastRight;
+        internal void SampleGrip(){
+            if(!driverCab)return;
+            var arms=Player.main.armsController;
+            var left=Quaternion.Inverse(driverCab.leftHandTarget.rotation)*(arms.leftHand.position-driverCab.leftHandTarget.position);
+            var right=Quaternion.Inverse(driverCab.rightHandTarget.rotation)*(arms.rightHand.position-driverCab.rightHandTarget.position);
+            maxGripError=Mathf.Max(maxGripError,Mathf.Max(left.magnitude,right.magnitude));
+            if(gripFrames++>0)maxGripStep=Mathf.Max(maxGripStep,Mathf.Max(Vector3.Distance(lastLeft,left),Vector3.Distance(lastRight,right)));
+            lastLeft=left;lastRight=right;
+        }
         Vector3 previousForward;
         Quaternion prevCamera,prevLocal;Vector3 initial;
         internal void Sample(SeaTruckMotor cab,List<SeaTruckSegment> rooms,bool driver){
@@ -66,13 +78,13 @@ public partial class PairQA {
         }
         public override string ToString(){return string.Format(System.Globalization.CultureInfo.InvariantCulture,
             "frames={0} yaw={1:F2} positive={2:F2} negative={3:F2} cameraFrame={4:F2} relativeFrame={5:F2} cameraRate={6:F1} eyeOutside={7:F3} bodyOutside={8:F3} netYaw={9:F2} physicsFrames={10} nearPlaneOutside={11:F3}",
-            count,azimuth,positive,negative,cameraFrame,relativeFrame,cameraRate,eyeOutside,bodyOutside,totalYaw,physicsFrames,nearOutside)+" renderEye="+renderEye.ToString("F3")+" renderCount="+renderCount+firstPose+worstPose;}
+            count,azimuth,positive,negative,cameraFrame,relativeFrame,cameraRate,eyeOutside,bodyOutside,totalYaw,physicsFrames,nearOutside)+" gripFrames="+gripFrames+" maxGripError="+maxGripError.ToString("F3")+" maxGripStep="+maxGripStep.ToString("F3")+" renderEye="+renderEye.ToString("F3")+" renderCount="+renderCount+firstPose+worstPose;}
     }
     RunAngles handlingMetrics;
     List<SeaTruckSegment> handlingRooms;
     void RecordCabView(Camera camera){
         if(handlingMetrics==null || !camera || camera!=Camera.main)return;
-        handlingMetrics.renderCount++;
+        handlingMetrics.renderCount++;handlingMetrics.SampleGrip();
         handlingMetrics.renderEye=Mathf.Max(handlingMetrics.renderEye,RunAngles.Outside(handlingRooms,camera.transform.position));
     }
     void FixedUpdate(){
@@ -280,11 +292,12 @@ public partial class PairQA {
                     Signal(role+"-"+marker);
                     yield return AwaitLoot(()=>Has("host-"+marker) && Has("guest-"+marker),"both saw "+marker,30);
                 }
+                if(pilot)ScreenCapture.CaptureScreenshot(Path.Combine(signals,role+"-helm.png"));
                 Signal(role+"-handling-ready-"+driver);
                 while(!Has("host-handling-ready-"+driver)||!Has("guest-handling-ready-"+driver))yield return null;
                 foreach(var phase in new[]{"right","left","flick"}){
                     var mark=driver+"-"+phase;
-                    var metrics=new RunAngles();handlingMetrics=metrics;handlingRooms=rooms;
+                    var metrics=new RunAngles{driverCab=pilot?cab:null};handlingMetrics=metrics;handlingRooms=rooms;
                     Signal(role+"-start-"+mark);float since=Time.realtimeSinceStartup;
                     int lastPulse=-1;
                     while(Time.realtimeSinceStartup-since<22){
@@ -307,6 +320,9 @@ public partial class PairQA {
                     while(Time.realtimeSinceStartup<settle){metrics.Sample(cab,rooms,pilot);yield return null;}
                     handlingMetrics=null;summary.Add(mark+" "+metrics);File.WriteAllLines(Path.Combine(signals,role+"-handling.txt"),summary.ToArray());
                     if(tryChair && !pilot && (Player)AccessTools.Field(typeof(Bench),"currentPlayer").GetValue(tested)!=Player.main)throw new Exception("Passenger lost chair "+mark);
+                    if(pilot && metrics.renderCount>0 && (metrics.gripFrames!=metrics.renderCount ||
+                        metrics.maxGripError>.015f || metrics.maxGripStep>.015f))
+                        defects.Add("Driver lost steering grip: "+mark+" "+metrics);
                     if(phase!="flick" && (phase=="right"?metrics.totalYaw:-metrics.totalYaw)<165)defects.Add("Reversal too small: "+mark+" "+metrics);
                     if(phase=="flick" && metrics.cameraFrame<.5f)defects.Add("Camera input ignored: "+mark+" "+metrics);
                     if(metrics.eyeOutside>.15f || metrics.bodyOutside>.15f || metrics.nearOutside>.15f || metrics.renderEye>.15f || (record && metrics.renderCount==0))defects.Add("Camera or body crossed cabin bounds: "+mark+" "+metrics);

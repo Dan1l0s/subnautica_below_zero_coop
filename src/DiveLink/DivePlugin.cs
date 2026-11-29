@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace BelowZeroDive
 {
-    [BepInPlugin("local.belowzero.divelink", "Dive Link", "0.23.5")]
+    [BepInPlugin("local.belowzero.divelink", "Dive Link", "0.23.8")]
     public sealed partial class DivePlugin : BaseUnityPlugin
     {
         DiveLink link;
@@ -31,7 +31,7 @@ namespace BelowZeroDive
                 new object[]{launch[3],info.session,info.changeSet,info.gameModePresetId,info.gameOptions,info.storyVersion});
             yield return loader;
         }
-        void AlignCabinView(Camera camera){if(Fleet.Active!=null && camera==MainCamera.camera)Fleet.Active.AlignPilot();}
+        void AlignCabinView(Camera camera){if(Fleet.Active!=null && camera==MainCamera.camera)Fleet.Active.AlignPilot(true);}
         void FixedUpdate(){if(Fleet.Active!=null)Fleet.Active.AlignPilot();}
         void LateUpdate(){if(Wildlife.Active!=null)Wildlife.Active.Animate();if(body!=null)body.Tick();if(Fleet.Active!=null)Fleet.Active.FollowFloor();}
         void Update()
@@ -83,7 +83,7 @@ namespace BelowZeroDive
             bool paused=IngameMenu.main!=null && IngameMenu.main.selected;
             if(!menu && !paused)return;
             GUILayout.BeginArea(new Rect(15, 60, 380, 295), GUI.skin.box);
-            GUILayout.Label("Dive Link 0.23.5");
+            GUILayout.Label("Dive Link 0.23.8");
             if (link == null)
             {
                 if (GUILayout.Button("Создать сессию")) StartLink(true);
