@@ -259,7 +259,7 @@ namespace BelowZeroDive
             if(command=="." && !PreventRemoval(c))Request(id,id,0,"dismantle");
             return true;
         }
-        public void Dispose(){ClearLoose();if(delivering!=null)driver.StopCoroutine(delivering);Close();if(input!=null)UnityEngine.Object.Destroy(input.gameObject);if(mirrors!=null)mirrors.Dispose();if(store!=null)store.Dispose();}
+        public void Dispose(){ClearLoose();if(delivering!=null)driver.StopCoroutine(delivering);Close();if(mirrors!=null)mirrors.Dispose();if(store!=null)store.Dispose();}
     }
     [HarmonyPatch(typeof(ItemsContainer),"IItemsContainer.AllowedToRemove")]
     static class CargoQuarantine

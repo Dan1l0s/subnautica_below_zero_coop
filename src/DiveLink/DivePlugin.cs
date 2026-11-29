@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace BelowZeroDive
 {
-    [BepInPlugin("local.belowzero.divelink", "Dive Link", "0.23.2")]
+    [BepInPlugin("local.belowzero.divelink", "Dive Link", "0.23.5")]
     public sealed partial class DivePlugin : BaseUnityPlugin
     {
         DiveLink link;
@@ -83,7 +83,7 @@ namespace BelowZeroDive
             bool paused=IngameMenu.main!=null && IngameMenu.main.selected;
             if(!menu && !paused)return;
             GUILayout.BeginArea(new Rect(15, 60, 380, 295), GUI.skin.box);
-            GUILayout.Label("Dive Link 0.23.2");
+            GUILayout.Label("Dive Link 0.23.5");
             if (link == null)
             {
                 if (GUILayout.Button("Создать сессию")) StartLink(true);

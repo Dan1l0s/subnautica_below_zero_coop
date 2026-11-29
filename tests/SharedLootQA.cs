@@ -9,24 +9,39 @@ using UnityEngine;
 using BelowZeroDive;
 
 public partial class PairQA {
-    static bool giveEdge,selectQuartz;
-    static bool QuartzButton(string label,GUILayoutOption[] options){
-        var clicked=GUILayout.Button(label,options);
-        if(!selectQuartz || Event.current.type!=EventType.Repaint || !GUI.enabled || !label.StartsWith(Language.main.Get("Quartz")+"  ×",StringComparison.Ordinal))return clicked;
-        selectQuartz=false;return true;
-    }
-    static IEnumerable<CodeInstruction> InventoryRows(IEnumerable<CodeInstruction> code){
-        var button=AccessTools.Method(typeof(GUILayout),"Button",new[]{typeof(string),typeof(GUILayoutOption[])});
-        foreach(var op in code){
-            if(op.Calls(button))op.operand=AccessTools.Method(typeof(PairQA),"QuartzButton");
-            yield return op;
+    static bool giveEdge;
+    IEnumerator SwitchQuartz(bool fromBag){
+        var inventory=Inventory.main;
+        yield return AwaitLoot(()=>Player.main.GetPDA().isOpen && inventory.GetUsedStorageCount()==1,"native PDA open");
+        var container=fromBag?inventory.container:inventory.GetUsedStorage(0) as ItemsContainer;
+        yield return AwaitLoot(()=>container.GetCount(TechType.Quartz)>0,"quartz in native grid");
+        var item=container.GetItems(TechType.Quartz).First();
+        if((inventory.GetAllItemActions(item)&ItemAction.Switch)==0)throw new Exception("No native transfer action");
+        var containerField=AccessTools.Field(typeof(uGUI_ItemsContainer),"container");
+        var iconsField=AccessTools.Field(typeof(uGUI_ItemsContainer),"icons");
+        uGUI_ItemsContainer grid=null;uGUI_ItemIcon icon=null;
+        yield return AwaitLoot(()=>{
+            grid=FindObjectsOfType<uGUI_ItemsContainer>().FirstOrDefault(v=>v.isActiveAndEnabled && containerField.GetValue(v)==container);
+            if(!grid)return false;
+            icon=((Dictionary<uGUI_ItemIcon,InventoryItem>)iconsField.GetValue(grid)).FirstOrDefault(entry=>entry.Value==item).Key;
+            return icon;
+        },"visible native quartz icon");
+        if(!fromBag){
+            ScreenCapture.CaptureScreenshot(Path.Combine(signals,"shared-storage-pda.png"));
+            yield return new WaitForSecondsRealtime(.3f);
+            var bagGrid=FindObjectsOfType<uGUI_ItemsContainer>().First(v=>containerField.GetValue(v)==inventory.container);
+            AccessTools.Method(typeof(uGUI_ItemsContainer),"OnBeginDrag").Invoke(grid,new object[]{icon});
+            if(!ItemDragManager.isDragging || ItemDragManager.draggedItem!=item)throw new Exception("Native quartz drag did not start");
+            AccessTools.Method(typeof(uGUI_ItemsContainer),"OnDrop",new[]{typeof(InventoryItem)}).Invoke(bagGrid,new object[]{null});
+        }else{
+            grid.OnPointerClick(icon,0);
         }
     }
-    IEnumerator ClickQuartzRow(){
-        var ui=new Harmony("local.divelink.qa.quartzrow");
-        ui.Patch(AccessTools.Method(typeof(SharedStation),"Contents"),transpiler:new HarmonyMethod(typeof(PairQA),"InventoryRows"));
-        try{selectQuartz=true;yield return AwaitLoot(()=>!selectQuartz,"quartz button in open panel");}
-        finally{selectQuartz=false;ui.UnpatchSelf();}
+    IEnumerator ShutPda(){
+        Player.main.GetPDA().Close();
+        yield return AwaitLoot(()=>!Player.main.GetPDA().isInUse && !SharedStation.Active.ShowsPanel,"close native storage");
+        yield return new WaitForSecondsRealtime(1);
+        if(SharedStation.Active.ShowsPanel || Inventory.main.GetUsedStorageCount()!=0)throw new Exception("Storage survived PDA close");
     }
     static void InventoryKeyEdge(ref bool __result){
         if(giveEdge){__result=true;giveEdge=false;}
@@ -56,23 +71,23 @@ public partial class PairQA {
         if(!station.ShowsPanel || (string)where.GetValue(station)!=id)throw new Exception("Native locker click opened wrong inventory");
         Signal(role+"-opened-locker");
         while(!Has("host-opened-locker") || !Has("guest-opened-locker"))yield return null;
-        var close=AccessTools.Method(t,"Close");
+
         if(role=="host"){
             var asset=CraftData.GetPrefabForTechTypeAsync(TechType.Quartz,false);yield return asset;
             var quartz=CraftData.InstantiateFromPrefab(asset.GetResult(),TechType.Quartz,true).GetComponent<Pickupable>();
             quartz.Pickup(false);bag.AddItem(quartz);
-            yield return ClickQuartzRow();
+            yield return SwitchQuartz(true);
         }
         yield return AwaitLoot(()=>View().items.Count(i=>i.owner=="B"+id && i.kind=="Quartz")==1,"one quartz stored");
-        close.Invoke(station,null);bin.OnHandClick(Player.main.GetComponent<GUIHand>());
+        yield return ShutPda();bin.OnHandClick(Player.main.GetComponent<GUIHand>());
         if(!station.ShowsPanel || (string)where.GetValue(station)!=id || Quartz()!=baseline)throw new Exception("Reopened locker mismatch");
         Signal(role+"-reopened-quartz");
         while(!Has("host-reopened-quartz") || !Has("guest-reopened-quartz"))yield return null;
         if(role=="guest"){
-            yield return ClickQuartzRow();
+            yield return SwitchQuartz(false);
             yield return AwaitLoot(()=>Quartz()==baseline+1,"quartz delivered to guest");
         }
-        close.Invoke(station,null);
+        yield return ShutPda();
         var mark=site+Vector3.back*4;
         Player.main.SetPosition(mark+(role=="host"?Vector3.zero:Vector3.back*2));
         Signal(role+"-at-transfer");
@@ -98,9 +113,9 @@ public partial class PairQA {
                 if(!station.ShowsPanel)throw new Exception("E backpack failed: keyPending="+giveEdge+" look="+look.GetValue(station)+" peer="+link.PeerProfile+" PDA="+Player.main.GetPDA().isInUse);
             }
             finally{giveEdge=false;hook.UnpatchSelf();}
-            if((string)where.GetValue(station)!=link.PeerProfile || Player.main.GetPDA().isInUse)throw new Exception("Wrong inventory after E");
-            yield return ClickQuartzRow();
-            close.Invoke(station,null);
+            if((string)where.GetValue(station)!=link.PeerProfile || !Player.main.GetPDA().isInUse)throw new Exception("Wrong inventory after E");
+            yield return SwitchQuartz(true);
+            yield return ShutPda();
         }
         yield return AwaitLoot(()=>Quartz()==baseline+(role=="host"?1:0) && View().items.All(i=>i.owner!="B"+id),"final quartz count");
         yield return new WaitForSecondsRealtime(3);

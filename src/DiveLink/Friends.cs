@@ -16,7 +16,7 @@ namespace BelowZeroDive
         string inventoryAck=",0",wanted=".",focus,look;
         string banDir;
         readonly HashSet<string> banned=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        uGUI_InputGroup input;
+
         static Vector3 Point(Position p){return new Vector3(p.X,p.Y,p.Z);}
         bool Together {get{return link.Visible && link.LocalAlive && link.RemoteAlive && (Point(link.Local)-Point(link.Remote)).sqrMagnitude<=25;}}
         void ConfigureFriends(string root){
@@ -139,10 +139,6 @@ namespace BelowZeroDive
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         internal static bool InventoryKeyDown(){return Input.GetKeyDown(KeyCode.E);}
         void Interaction(){
-            if(pendingClick!=null){
-                var action=pendingClick;pendingClick=null;
-                if(!fault && view!=null && command=="." && Player.main.IsAlive() && (store!=null || link.Visible))action();
-            }
             if(Fleet.Active!=null && Fleet.Active.HasPassengerSeat){
                 look=null;if(Fleet.Active.SeatKey())consumedFrame=Time.frameCount;
                 return;
@@ -151,6 +147,8 @@ namespace BelowZeroDive
                 if(panel)Close();look=null;return;
             }
             if(panel){
+                if(!Player.main.GetPDA().isInUse){EndStorage();return;}
+                RefreshStorage();
                 if((consumedFrame!=Time.frameCount && Input.GetKeyDown(KeyCode.E))||Input.GetKeyDown(KeyCode.Escape)||
                     (focus==link.PeerProfile && !Together)||(focus!=link.PeerProfile && (view==null||!view.boxes.Any(b=>b.id==focus&&Range(BoxPosition(b))<=25))))Close();
                 return;
@@ -195,16 +193,9 @@ namespace BelowZeroDive
                 }
                 Clean(storage.container,false,"",0);scanAt=0;
             }
-            Open(box.id);
+            OpenStorageGrid(box.id,storage.container);
             return false;
         }
-        void Open(string target){
-            if(panel)return;
-            consumedFrame=Time.frameCount;
-            if(input==null){var go=new GameObject("Dive Link input");input=go.AddComponent<uGUI_InputGroup>();}
-            input.Select(true);UWE.Utils.lockCursor=false;Cursor.lockState=CursorLockMode.None;Cursor.visible=true;focus=target;panel=true;
-        }
-        void Close(){if(panel){consumedFrame=Time.frameCount;if(input!=null)input.Deselect();}panel=false;focus=null;}
         public bool ContextKey {get{return panel||look!=null;}}
         public bool InteractionKeyHandled {get{return consumedFrame==Time.frameCount || (Fleet.Active!=null && Fleet.Active.HasPassengerSeat && Input.GetKeyDown(KeyCode.E)) || (ContextKey && Input.GetKeyDown(KeyCode.E));}}
         int consumedFrame=-1;
@@ -215,52 +206,28 @@ namespace BelowZeroDive
             if(f.Length==2)return label+" ("+Mathf.RoundToInt(ItemData.Amount(f[1]))+")";
             return label;
         }
-        Action pendingClick;
-        void Contents(string owner,bool mine){
-            if(view==null)return;
-            string destination=focus;
-            foreach(var g in view.items.Where(i=>i.owner==owner).GroupBy(i=>i.kind)){
-                var item=g.First();
-                if(GUILayout.Button(Label(item.kind)+"  ×"+g.Count()))pendingClick=()=>Request(destination,item.id,item.version,mine?"put":"take");
-            }
-            if(mine){
-                foreach(var g in Backpack().Values.GroupBy(p=>NativeParcel.Preview(p))){
-                    if(GUILayout.Button(Label(g.Key)+"  ×"+g.Count())){var selected=g.First();pendingClick=()=>OfferNative(selected,destination); }
-                }
-            }else if(focus==link.PeerProfile){
-                foreach(var g in remoteNative.Where(k=>!view.items.Any(i=>i.id==k.Key)).GroupBy(k=>k.Value)){
-                    if(GUILayout.Button(Label(g.Key)+"  ×"+g.Count())){string selected=g.First().Key;pendingClick=()=>Request(destination,selected,0,"native");}
-                }
-            }
-        }
         public void Draw(){
             if(!panel){
                 if(look!=null)GUI.Box(new Rect(Screen.width/2-110,Screen.height*.76f,220,26),look==link.PeerProfile?"E   Рюкзак напарника":"E   Открыть хранилище");
                 return;
             }
-            bool friend=focus==link.PeerProfile;
-            float width=Math.Min(Screen.width-16,600);
-            GUILayout.BeginArea(new Rect((Screen.width-width)/2,Screen.height*.15f,width,Screen.height*.65f),GUI.skin.window);
-            try{
-                GUILayout.Label(friend?"Рюкзак напарника":"Общее хранилище");
-                if(fault || view==null){GUILayout.Label(status);return;}
+            if(view==null || !Player.main || !Player.main.GetPDA().isOpen)return;
+            bool fabricator=view.boxes.Any(b=>b.id==focus && b.fabricator);
+            var legacy=view.items.Where(i=>i.owner==Bag(player)).ToArray();
+            var retry=store==null?escrow.Offers.Values.FirstOrDefault(o=>!o.Done && o.World==view.world && o.Box==focus):null;
+            if(!fabricator && legacy.Length==0 && retry==null)return;
+            GUILayout.BeginArea(new Rect(12,Screen.height*.3f,210,Screen.height*.5f));
+            extras=GUILayout.Toggle(extras,"Действия хранилища",GUI.skin.button);
+            if(extras){
                 scroll=GUILayout.BeginScrollView(scroll);
-                try{
-                    GUI.enabled=command==".";
-                    GUILayout.BeginHorizontal();
-                    try{
-                        GUILayout.BeginVertical(GUILayout.Width(width*.46f));try{GUILayout.Label("Положить из рюкзака");Contents(Bag(player),true);}finally{GUILayout.EndVertical();}
-                        GUILayout.BeginVertical();try{GUILayout.Label("Забрать");Contents(friend?Bag(focus):Box(focus),false);}finally{GUILayout.EndVertical();}
-                    }finally{GUILayout.EndHorizontal();}
-                    if(!friend)DrawRecipes(focus);
-                }finally{GUI.enabled=true;GUILayout.EndScrollView();}
-                if(store==null && command=="." && !friend){
-                    var retry=escrow.Offers.Values.FirstOrDefault(o=>!o.Done && o.World==view.world);
-                    if(retry!=null && GUILayout.Button("Завершить отложенный перенос"))SendOffer(retry,focus);
+                foreach(var item in legacy){
+                    if(command=="." && GUILayout.Button("Передать: "+Label(item.kind)))Request(focus,item.id,item.version,"put");
                 }
-                if(status!="")GUILayout.Label(status);
-                if(GUILayout.Button("Закрыть"))Close();
-            }finally{GUILayout.EndArea();}
+                if(fabricator && command==".")DrawRecipes(focus);
+                if(retry!=null && command=="." && GUILayout.Button("Повторить перенос"))SendOffer(retry,focus);
+                GUILayout.EndScrollView();
+            }
+            GUILayout.EndArea();
         }
     }
 }
