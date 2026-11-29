@@ -12,6 +12,7 @@ using UnityEngine;
 namespace BelowZeroDive {
     public sealed partial class DivePlugin {
         LanBrowser browser,advertiser;
+        bool createOpen;
         bool showLan,joining,blockedRaycasts,oldInteractable,oldRaycasts;
         CanvasGroup gatedCanvas;
         float retryLan;
@@ -35,7 +36,7 @@ namespace BelowZeroDive {
             try{
                 if(link!=null && hosting && Player.main){
                     if(advertiser==null && Time.realtimeSinceStartup>=retryLan)advertiser=new LanBrowser(true,DiveLink.Port);
-                    if(advertiser!=null)advertiser.Tick(true,link.Visible);
+                    if(advertiser!=null)advertiser.Tick(true,link.Visible,launch!=null && launch.Length>3 && launch[0]=="host" && launch[3]=="open"?link.Code:null);
                 }else if(advertiser!=null){advertiser.Dispose();advertiser=null;}
                 if(showLan){
                     if(browser==null && Time.realtimeSinceStartup>=retryLan)browser=new LanBrowser(false,DiveLink.Port);
@@ -52,7 +53,7 @@ namespace BelowZeroDive {
         }
         void PrepareHost(){
             byte[] bytes=new byte[8];using(var rng=RandomNumberGenerator.Create())rng.GetBytes(bytes);
-            launch=new[]{ "host","127.0.0.1",BitConverter.ToString(bytes).Replace("-","") };
+            launch=new[]{ "host","127.0.0.1",BitConverter.ToString(bytes).Replace("-",""),createOpen?"open":"private" };
             SetBrowser(false);
         }
         static readonly System.Reflection.FieldInfo raycasterField=AccessTools.Field(typeof(uGUI_MainMenu),"graphicRaycaster");
@@ -96,17 +97,18 @@ namespace BelowZeroDive {
                 float w=Screen.width/scale,h=Screen.height/scale;
                 if(!showLan){
                     if(GUI.Button(new Rect(w-225,24,200,42),"Мультиплеер",secondaryStyle))SetBrowser(true);
-                    if(launch!=null && launch[0]=="host"){GUI.Box(new Rect(w-345,72,320,72),"Выберите или создайте мир хоста");if(GUI.Button(new Rect(w-333,104,296,32),"Скопировать код   "+launch[2]))GUIUtility.systemCopyBuffer=launch[2];}
+                    if(launch!=null && launch[0]=="host"){GUI.Box(new Rect(w-345,72,320,72),"Выберите или создайте мир хоста");if(launch.Length>3 && launch[3]=="open")GUI.Label(new Rect(w-315,106,280,32),"Вход из локальной сети без пароля");else if(GUI.Button(new Rect(w-333,104,296,32),"Скопировать код   "+launch[2]))GUIUtility.systemCopyBuffer=launch[2];}
                     return;
                 }
                 if(!blockedRaycasts){
                     gatedCanvas=canvasField.GetValue(main) as CanvasGroup;
                     if(gatedCanvas){oldInteractable=gatedCanvas.interactable;oldRaycasts=gatedCanvas.blocksRaycasts;gatedCanvas.interactable=false;gatedCanvas.blocksRaycasts=false;blockedRaycasts=true;}
                 }
-                float width=Mathf.Min(490,w-32),height=Mathf.Min(506,h-22);
+                float width=Mathf.Min(490,w-32),height=Mathf.Min(540,h-22);
                 GUILayout.BeginArea(new Rect((w-width)/2,(h-height)/2,width,height),panelStyle);
                 GUILayout.Label("DIVE LINK  /  BELOW ZERO");GUILayout.Label("Мультиплеер",titleStyle);
                 GUILayout.Space(8);GUI.enabled=!joining;
+                createOpen=GUILayout.Toggle(createOpen,"Вход без пароля для локальной сети");
                 if(GUILayout.Button("Создать сессию хоста",secondaryStyle,GUILayout.Height(33)))PrepareHost();
                 GUILayout.Space(8);GUILayout.Label("Игры в локальной сети");
                 listScroll=GUILayout.BeginScrollView(listScroll,GUILayout.Height(98));
@@ -114,7 +116,10 @@ namespace BelowZeroDive {
                 if(rows.Length==0)GUILayout.Label("Идёт поиск. Если хоста нет в списке, введите его IPv4.");
                 foreach(var row in rows){
                     GUI.enabled=!joining && !row.Full;
-                    if(GUILayout.Button(row.Address+"       "+(row.Full?"2/2   Занято":"1/2   Выбрать"),secondaryStyle))joinAddress=row.Address.ToString();
+                    if(GUILayout.Button(row.Address+"     "+(row.Full?"2/2   Занято":row.OpenInvite!=null?"1/2   Войти без пароля":"1/2   По коду"),secondaryStyle)){
+                        joinAddress=row.Address.ToString();
+                        if(row.OpenInvite!=null)StartCoroutine(JoinOpen(main,row.OpenInvite));
+                    }
                 }
                 GUILayout.EndScrollView();GUI.enabled=!joining;
                 GUILayout.Label("IPv4 хоста");joinAddress=GUILayout.TextField(joinAddress,48,fieldStyle);
@@ -124,6 +129,10 @@ namespace BelowZeroDive {
                 if(GUILayout.Button("Назад",secondaryStyle)){launch=null;SetBrowser(false);}
                 GUI.enabled=true;GUILayout.EndArea();
             }finally{GUI.matrix=previous;}
+        }
+        IEnumerator JoinOpen(uGUI_MainMenu main,string invite){
+            joinCode=invite;
+            try{yield return JoinFromMenu(main);}finally{joinCode="";}
         }
         IEnumerator JoinFromMenu(uGUI_MainMenu main){
             if(joining)yield break;

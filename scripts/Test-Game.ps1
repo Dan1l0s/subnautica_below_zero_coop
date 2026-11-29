@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$GameDirectory,[switch]$Pair,[switch]$Soak,[switch]$FurnitureAudit,[switch]$BayAudit,[switch]$FleetBuilds,[switch]$OtherVehicles,[switch]$LanMenu,[switch]$DrillTransfer,[switch]$VehicleFittings,[switch]$Recovery,[switch]$BaseRecovery,[switch]$CleanGuest,[switch]$CleanTrain,[string]$SeedWorld,[string]$SeedPlugin,[switch]$SeedAfterRemoval,[ipaddress]$ConnectAddress='127.0.0.1',[ValidateRange(1,65535)][int]$ListenPort,[switch]$Expedition,[switch]$Catalog,[switch]$ExistingBuild,[switch]$LinkNoise,[switch]$ManualPlay,[switch]$Visible,[switch]$Rendering,[switch]$Record,[switch]$Campaign,[switch]$PartnerFilm,[switch]$Coast,[switch]$Handling,[switch]$Chair,[switch]$CabinTrip,[switch]$Fruit,[switch]$GroundItems,[switch]$QuartzDrop,[switch]$School,[switch]$SharedLoot,[switch]$Bed,[switch]$Respawn,[switch]$Transfer,[switch]$Architect,[switch]$Research,[switch]$Journey,[switch]$Landing,[switch]$Trail,[switch]$Spires,[switch]$WormHit,[switch]$WormPair,[switch]$Tower,[switch]$LateTower,[switch]$Frozen,[switch]$Gate,[switch]$Credits,[switch]$Caches,[switch]$Traverse,[switch]$Predator,[switch]$Sanctuary,[switch]$Outcrop,[int]$TimeoutSeconds=150)
+﻿param([Parameter(Mandatory)][string]$GameDirectory,[switch]$Pair,[switch]$Soak,[switch]$FurnitureAudit,[switch]$BayAudit,[switch]$FleetBuilds,[switch]$OtherVehicles,[switch]$LanMenu,[switch]$DrillTransfer,[switch]$VehicleFittings,[switch]$Recovery,[switch]$BaseRecovery,[switch]$CleanGuest,[switch]$CleanTrain,[string]$SeedWorld,[string]$SeedPlugin,[switch]$SeedAfterRemoval,[ipaddress]$ConnectAddress='127.0.0.1',[ValidateRange(1,65535)][int]$ListenPort,[switch]$Expedition,[switch]$Catalog,[switch]$ExistingBuild,[switch]$LinkNoise,[switch]$ManualPlay,[switch]$Visible,[switch]$Rendering,[switch]$Record,[switch]$Campaign,[switch]$PartnerFilm,[switch]$Coast,[switch]$Handling,[switch]$Chair,[switch]$CabinTrip,[switch]$Fruit,[switch]$GroundItems,[switch]$QuartzDrop,[switch]$School,[switch]$SharedLoot,[switch]$Bed,[switch]$Respawn,[switch]$Transfer,[switch]$Architect,[switch]$Research,[switch]$Journey,[switch]$Landing,[switch]$Trail,[switch]$Spires,[switch]$WormHit,[switch]$WormPair,[switch]$Tower,[switch]$LateTower,[switch]$Frozen,[switch]$Gate,[switch]$Credits,[switch]$Caches,[switch]$Traverse,[switch]$Predator,[switch]$Sanctuary,[switch]$Outcrop,[int]$TimeoutSeconds=150)
 $ErrorActionPreference='Stop'
 if($Campaign){$Pair=$true;$Landing=$true;$Transfer=$true;$Credits=$true;if(!$PSBoundParameters.ContainsKey('TimeoutSeconds')){$TimeoutSeconds=1800}}
 if($ManualPlay){$Pair=$true;$Visible=$true}
@@ -6,7 +6,9 @@ if($PartnerFilm){$Pair=$true;$Record=$true}
 if($LateTower){$Tower=$true}
 if($WormHit){$WormPair=$true}
 if($WormPair){$Spires=$true}
-if($Credits){$Gate=$true}
+if($Credits){$Gate=$true;if(!$PSBoundParameters.ContainsKey('TimeoutSeconds') -and !$Campaign){$TimeoutSeconds=1000}}
+# Native animation events and skinned meshes need a graphics device on the silent test desktop.
+if($Soak -or $Frozen -or $Campaign -or $Credits -or $WormPair){$Rendering=$true}
 if($QuartzDrop -or $School -or $SharedLoot){$Pair=$true}
 if($CabinTrip){$Pair=$true}
 if($Chair){$Handling=$true}

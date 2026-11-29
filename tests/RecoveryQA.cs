@@ -45,12 +45,22 @@ public partial class PairQA
             File.WriteAllText(Path.Combine(signals,"wild-damage"),live.health.ToString(System.Globalization.CultureInfo.InvariantCulture));
             while(!Has("guest-natural-encounter"))yield return null;
         }
-        var asset=CraftData.GetPrefabForTechTypeAsync(TechType.BruteShark,false);yield return asset;
+        GameObject obj=null;
         string file=Path.Combine(signals,"shark-id");
-        if(role=="host")File.WriteAllText(file,Guid.NewGuid().ToString("D"));
-        while(!File.Exists(file))yield return null;
-        var obj=Instantiate(asset.GetResult(),Player.main.transform.position+Vector3.right*(role=="host"?4:11),Quaternion.identity);
-        obj.GetComponent<PrefabIdentifier>().Id=File.ReadAllText(file);
+        if(role=="host"){
+            var asset=CraftData.GetPrefabForTechTypeAsync(TechType.BruteShark,false);yield return asset;
+            obj=CraftData.InstantiateFromPrefab(asset.GetResult(),TechType.BruteShark,true);
+            obj.transform.position=site+Vector3.right*5;
+            var uid=obj.GetComponent<PrefabIdentifier>();uid.Id=Guid.NewGuid().ToString("D");
+            File.WriteAllText(file,uid.Id);
+        }else{
+            while(!File.Exists(file))yield return null;
+            string targetId=File.ReadAllText(file);
+            var wildlifeType=typeof(Fleet).Assembly.GetType("BelowZeroDive.Wildlife");
+            var encounters=(System.Collections.Generic.Dictionary<string,Creature>)AccessTools.Field(wildlifeType,"encounters").GetValue(AccessTools.Field(wildlifeType,"Active").GetValue(null));
+            yield return AwaitLoot(()=>encounters.ContainsKey(targetId) && encounters[targetId],"guest sees host shark",35);
+            obj=encounters[targetId].gameObject;
+        }
         var health=obj.GetComponent<LiveMixin>();yield return null;
         if(role=="host"){
             health.TakeDamage(7,obj.transform.position,DamageType.Normal,null);
@@ -79,7 +89,8 @@ public partial class PairQA
             limit=Time.realtimeSinceStartup+5;
             while(Inventory.main.GetHeldTool()!=knife && Time.realtimeSinceStartup<limit)yield return null;
             if(Inventory.main.GetHeldTool()!=knife)throw new Exception("Unable to equip QA knife");
-            Player.main.SetPosition(obj.transform.position+Vector3.up);yield return new WaitForSecondsRealtime(.4f);
+            float approach=Time.realtimeSinceStartup+1;
+            while(Time.realtimeSinceStartup<approach){Player.main.SetPosition(obj.transform.position+Vector3.up);yield return null;}
             health.TakeDamage(knife.damage,obj.transform.position,knife.damageType,Player.main.gameObject);
             Signal("guest-shark");
             while(!Has("host-received-strike") || health.health>=expected)yield return null;
@@ -87,7 +98,7 @@ public partial class PairQA
             while(health && health.IsAlive())yield return null;
             Signal("guest-shark-dead");
         }
-        Destroy(obj);
+        if(role=="host")Destroy(obj);
     }
     IEnumerator ExpeditionTest(){
         var first=TechType.PrecursorIonBattery;var second=TechType.ExosuitDrillArmModule;
@@ -167,6 +178,52 @@ public partial class PairQA
     static bool qaThrottle;
     static int qaMotorTicks;
     static void Thrust(SeaTruckMotor __instance){if(qaThrottle && __instance.IsPiloted()){qaMotorTicks++;MoveDirection.SetValue(null,Vector3.forward);}}
+    IEnumerator DamagedTrain(string phase){
+        yield return AwaitLoot(()=>Has("host-ready") && Has("guest-ready"),"two train clients",100);
+        string marker=Path.Combine(signals,"loaded-cargo-section");
+        if(role=="host" && phase!="reload"){
+            SeaTruckMotor cab=null;
+            yield return CreateTrain(v=>cab=v,new[]{TechType.SeaTruckSleeperModule,TechType.SeaTruckFabricatorModule,TechType.SeaTruckStorageModule});
+            var tail=Train(cab).Last();
+            var bin=tail.GetComponentsInChildren<StorageContainer>(true).First(b=>b.storageRoot);
+            yield return AwaitLoot(()=>bin.container!=null,"cargo ready");
+            var prefab=CraftData.GetPrefabForTechTypeAsync(TechType.Quartz,false);yield return prefab;
+            var item=Instantiate(prefab.GetResult()).GetComponent<Pickupable>();item.Pickup(false);bin.container.AddItem(item);
+            File.WriteAllLines(marker+".tmp",new[]{tail.GetComponent<PrefabIdentifier>().Id,CargoStore.Id(bin.storageRoot.Id)});
+            File.Move(marker+".tmp",marker);
+        }
+        yield return AwaitLoot(()=>File.Exists(marker),"section identifiers",90);
+        var ids=File.ReadAllLines(marker);
+        SeaTruckSegment cargo=null;
+        yield return AwaitLoot(()=>{
+            if(View()==null)return false;
+            string raw=role=="host"?ids[0]:(string)AccessTools.Method(typeof(Fleet),"ReplicaUid").Invoke(Fleet.Active,new object[]{CargoStore.Id(ids[0]),View().world});
+            cargo=FindObjectsOfType<SeaTruckSegment>().FirstOrDefault(v=>v.GetComponent<PrefabIdentifier>().Id==raw);
+            return cargo && View()!=null && View().items.Count(i=>i.owner=="B"+ids[1] && ItemData.Type(i.kind)=="Quartz")==1;
+        },"single quartz in cargo module",90);
+        var health=cargo.GetComponent<LiveMixin>();
+        if(phase!="reload"){
+            var cab=FindObjectsOfType<SeaTruckMotor>().Single(v=>v.truckSegment.isMainCab);
+            yield return AwaitLoot(()=>Train(cab).Count==4,"connected four-section train",60);
+            Signal(role+"-saw-four");
+            yield return AwaitLoot(()=>Has("host-saw-four") && Has("guest-saw-four"),"both saw expanded train",95);
+            if(role=="host"){
+                float before=health.health;health.TakeDamage(25,cargo.transform.position,DamageType.Normal,null);
+                if(health.health>=before)throw new Exception("cargo absorbed no damage");
+                var hpFile=Path.Combine(signals,"detached-hp");
+                File.WriteAllText(hpFile+".tmp",health.health.ToString("R",System.Globalization.CultureInfo.InvariantCulture));File.Move(hpFile+".tmp",hpFile);
+                cargo.frontConnection.Disconnect();cargo.transform.position-=cargo.transform.forward*9;
+            }
+        }
+        yield return AwaitLoot(()=>Has("detached-hp") && !cargo.frontConnection.occupied &&
+            Mathf.Abs(health.health-float.Parse(File.ReadAllText(Path.Combine(signals,"detached-hp")),System.Globalization.CultureInfo.InvariantCulture))<.01f,
+            "damaged detached module on "+role,60);
+        if(phase=="reload"){Signal(role+"-detached-restored");yield break;}
+        Signal(role+"-saw-detached");
+        yield return AwaitLoot(()=>Has("host-saw-detached") && Has("guest-saw-detached"),"both saw detached cargo");
+        yield return SaveNativeCheckpoint(new Texture2D(2,2));
+        Signal(role+"-pass");Application.Quit();
+    }
     IEnumerator Recovery(string phase){
         SeaTruckMotor cab=null;
         if(role=="host" && phase=="new"){

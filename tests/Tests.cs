@@ -22,6 +22,15 @@ class Tests {
       Check(!db.Move(item,"Quartz","-",box,0),"replayed native import rejected");
       bool locked=false;try{using(var b=new CargoStore(root)){} }catch(IOException){locked=true;}Check(locked,"second writer excluded");
     }
+    var chargerDir=Path.Combine(root,"charger-journal");
+    string cell=CargoStore.Id("test charger cell");
+    using(var db=new CargoStore(chargerDir)){
+      Check(db.Move(cell,"Battery!12","-",box,0) && db.Move(cell,"Battery!18",box,box,1),"charge committed to the same battery");
+      Check(!db.Move(cell,"Battery!12",box,box,2) && !db.Move(cell,"PowerCell!20",box,box,2),"stale or different battery state rejected");
+    }
+    using(var db=new CargoStore(chargerDir)){
+      Check(db.Find(cell).Kind=="Battery!18" && db.Move(cell,"Battery!18",box,p1,2) && !db.Move(cell,"Battery!18",box,p2,2),"restarted charger delivers one charged cell");
+    }
     string path=Path.Combine(root,"harvest.log"),legacy="Quartz:1:2:3",fresh="Gold:4:5:6";
     string ticket=Guid.NewGuid().ToString("N"),recipient=Guid.NewGuid().ToString("N");
     File.WriteAllText(path,legacy+"|"+ticket+"\n");

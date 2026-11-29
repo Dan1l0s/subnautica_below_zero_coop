@@ -37,32 +37,89 @@ public partial class PairQA {
         }
         var names=new[]{"SmallLocker","BatteryCharger","PowerCellCharger","Recyclotron","Fabricator","Aquarium","PlanterBox"};
         var center=habitat.GridToWorld(new Int3(1,1,1));
-        foreach(string builder in new[]{"guest","host"}){
+        bool together=Environment.GetEnvironmentVariable("DIVELINK_QA_BUILD_TOGETHER")=="1";
+        foreach(string builder in together?new[]{"both"}:new[]{"guest","host"}){
             var before=names.Select(n=>habitat.GetComponentsInChildren<Constructable>(true).Count(c=>c.constructed && c.techType.ToString()==n)).ToArray();
             Signal(role+"-layout-before-"+builder);
             while(!Has("host-layout-before-"+builder)||!Has("guest-layout-before-"+builder))yield return null;
-            if(role==builder){
+            if(together || role==builder){
                 for(int i=0;i<names.Length;i++){
                     var type=(TechType)Enum.Parse(typeof(TechType),names[i]);
                     var asset=CraftData.GetPrefabForTechTypeAsync(type,false);yield return asset;
                     if(!asset.GetResult())throw new Exception("Missing fixture "+type);
                     var go=Instantiate(asset.GetResult(),habitat.GetComponent<SubRoot>().modulesRoot,false);
-                    go.transform.position=center+Vector3.right*(i%4)+Vector3.forward*(i/4+(builder=="host"?3:0));
+                    go.transform.position=center+Vector3.right*(i%4)+Vector3.forward*(i/4+(role=="host"?3:0));
                     var c=go.GetComponent<Constructable>();Logger.LogInfo("Placing "+type+" via "+c.GetType().Name);c._constructed=false;c.constructedAmount=1;c.SetIsInside(true);c.SetState(true,true);
                 }
-                Signal(builder+"-furnished");
+                Signal(role+"-furnished");
             }
-            while(!Has(builder+"-furnished"))yield return null;
+            while(together?(!Has("host-furnished") || !Has("guest-furnished")):!Has(builder+"-furnished"))yield return null;
             yield return new WaitForSecondsRealtime(15);
             var objects=habitat.GetComponentsInChildren<Constructable>(true).Where(c=>c.constructed).ToArray();
             var delta=names.Select((n,i)=>objects.Count(c=>c.techType.ToString()==n)-before[i]).ToArray();
             var counts=names.Select((n,i)=>n+"="+delta[i]).ToArray();
             File.WriteAllLines(Path.Combine(signals,role+"-built-by-"+builder+".txt"),counts);
-            if(delta.Any(count=>count!=1))throw new Exception("Furniture replication mismatch "+string.Join(",",counts));
+            if(delta.Any(count=>count!=(together?2:1)))throw new Exception("Furniture replication mismatch "+string.Join(",",counts));
             Signal(role+"-layout-after-"+builder);
             while(!Has("host-layout-after-"+builder)||!Has("guest-layout-after-"+builder))yield return null;
         }
         Signal(role+"-pass");
+    }
+    IEnumerator SharedCharger(string phase){
+        if(phase=="reload"){
+            foreach(var type in new[]{TechType.Battery,TechType.PowerCell}){
+                var evidence=File.ReadAllLines(Path.Combine(signals,"cell-"+type));
+                var group=Inventory.main.container.GetItems(type);
+                var matches=(group??new System.Collections.Generic.List<InventoryItem>()).Where(i=>i.item.GetComponent<UniqueIdentifier>().Id==evidence[0]).ToArray();
+                if(matches.Length!=(role=="host"?1:0))throw new Exception("Duplicate or missing reloaded "+type+" on "+role);
+                if(matches.Length==1 && Mathf.Abs(matches[0].item.GetComponent<Battery>().charge-float.Parse(evidence[1],System.Globalization.CultureInfo.InvariantCulture))>.05f)
+                    throw new Exception("Lost battery charge on reload");
+            }
+            Signal(role+"-charger-save-restored");yield break;
+        }
+        yield return AwaitLoot(()=>Has("host-ready") && Has("guest-ready"),"both charger clients",100);
+        foreach(var tech in new[]{TechType.BatteryCharger,TechType.PowerCellCharger}){
+            string label=tech.ToString();Base habitat=null;
+            if(role=="host"){
+                yield return CreateHabitat(v=>habitat=v);
+                var asset=CraftData.GetPrefabForTechTypeAsync(tech,false);yield return asset;
+                var obj=Instantiate(asset.GetResult(),habitat.GetComponent<SubRoot>().modulesRoot,false);
+                obj.transform.position=habitat.GridToWorld(new Int3(1,1,1));
+                var construct=obj.GetComponent<Constructable>();construct._constructed=false;construct.constructedAmount=1;construct.SetIsInside(true);construct.SetState(true,true);
+                var supply=new GameObject("Test power").AddComponent<PowerSource>();supply.transform.SetParent(habitat.transform,false);
+                supply.maxPower=500;supply.power=450;habitat.GetComponent<PowerRelay>().AddInboundPower(supply);
+            }
+            Charger device=null;Equipment eq=null;string slot=null;
+            yield return AwaitLoot(()=>{
+                device=FindObjectsOfType<Charger>().FirstOrDefault(c=>CraftData.GetTechType(c.gameObject)==tech);
+                if(!device)return false;
+                eq=(Equipment)AccessTools.Field(typeof(Charger),"equipment").GetValue(device);
+                if(eq==null)return false;slot=device.slotDefinitions[0].id;
+                return (string)AccessTools.Method(typeof(Fleet),"FittingTarget").Invoke(Fleet.Active,new object[]{eq,slot})!=null;
+            },"replicated "+tech,80);
+            Player.main.SetPosition(device.transform.position+Vector3.right);
+            var cellType=tech==TechType.BatteryCharger?TechType.Battery:TechType.PowerCell;
+            int initialCount=Inventory.main.container.GetCount(cellType);
+            Signal(role+"-near-"+label);yield return AwaitLoot(()=>Has("host-near-"+label) && Has("guest-near-"+label),"both at device",60);
+            if(role=="guest"){
+                var asset=CraftData.GetPrefabForTechTypeAsync(cellType,false);yield return asset;
+                var item=CraftData.InstantiateFromPrefab(asset.GetResult(),cellType,true).GetComponent<Pickupable>();item.GetComponent<Battery>().charge=12;
+                item.Pickup(false);var inv=Inventory.main.container.AddItem(item);
+                if(!Inventory.AddOrSwap(inv,eq,slot))throw new Exception("Guest install rejected "+label);
+            }
+            yield return AwaitLoot(()=>eq.GetItemInSlot(slot)!=null && eq.GetItemInSlot(slot).item.GetComponent<Battery>().charge>13,"cell gained charge "+label+" in "+role,90);
+            Signal(role+"-charged-"+label);yield return AwaitLoot(()=>Has("host-charged-"+label) && Has("guest-charged-"+label),"charge visible on both clients",70);
+            if(role=="host" && !Inventory.AddOrSwap(eq.GetItemInSlot(slot),Inventory.main.container))throw new Exception("Host removal rejected "+label);
+            yield return AwaitLoot(()=>eq.GetItemInSlot(slot)==null && Inventory.main.container.GetCount(cellType)==initialCount+(role=="host"?1:0),"one recovered "+cellType,50);
+            if(role=="host"){
+                var cell=Inventory.main.container.GetItems(cellType).First(i=>i.item.GetComponent<Battery>().charge>13);
+                File.WriteAllLines(Path.Combine(signals,"cell-"+cellType),new[]{cell.item.GetComponent<UniqueIdentifier>().Id,cell.item.GetComponent<Battery>().charge.ToString("R",System.Globalization.CultureInfo.InvariantCulture)});
+            }
+            Signal(role+"-removed-"+label);yield return AwaitLoot(()=>Has("host-removed-"+label) && Has("guest-removed-"+label),"both saw empty charger",65);
+            site+=Vector3.right*55;
+        }
+        yield return SaveNativeCheckpoint(new Texture2D(2,2));
+        Signal(role+"-pass");Application.Quit();
     }
     IEnumerator BayAudit(){
         while(!Has("host-ready") || !Has("guest-ready"))yield return null;

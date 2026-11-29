@@ -122,28 +122,38 @@ public partial class PairQA:BaseUnityPlugin
             var plugin=FindObjectOfType<DivePlugin>();if(!plugin)throw new Exception("Missing plugin");
             AccessTools.Field(typeof(DivePlugin),"launch").SetValue(plugin,null);
             AccessTools.Method(typeof(DivePlugin),"SetBrowser").Invoke(plugin,new object[]{true});
+            bool openLan=phase=="reload" || Environment.GetEnvironmentVariable("DIVELINK_QA_OPEN")=="1";
             if(role=="host"){
+                AccessTools.Field(typeof(DivePlugin),"createOpen").SetValue(plugin,openLan);
                 AccessTools.Method(typeof(DivePlugin),"PrepareHost").Invoke(plugin,null);
                 File.WriteAllText(Path.Combine(signals,"lan-invite"),((string[])AccessTools.Field(typeof(DivePlugin),"launch").GetValue(plugin))[2]);
             }else{
-                var browserField=AccessTools.Field(typeof(DivePlugin),"browser");string target=null;
+                var browserField=AccessTools.Field(typeof(DivePlugin),"browser");string target=null,openInvite=null;
                 yield return AwaitLoot(()=>{
                     var browser=browserField.GetValue(plugin);if(browser==null)return false;
                     var rows=(Array)AccessTools.Property(browser.GetType(),"Sessions").GetValue(browser,null);
                     if(rows.Length==0)return false;
-                    var row=rows.GetValue(0);target=AccessTools.Field(row.GetType(),"Address").GetValue(row).ToString();return true;
+                    var row=rows.GetValue(0);openInvite=(string)AccessTools.Field(row.GetType(),"OpenInvite").GetValue(row);target=AccessTools.Field(row.GetType(),"Address").GetValue(row).ToString();return true;
                 },"LAN host discovered",30);
                 if(phase!="reload"){ScreenCapture.CaptureScreenshot(Path.Combine(signals,"lan-menu.png"));yield return new WaitForSecondsRealtime(.5f);}
                 AccessTools.Field(typeof(DivePlugin),"joinAddress").SetValue(plugin,phase=="reload"?"127.0.0.1":target);
                 var codeField=AccessTools.Field(typeof(DivePlugin),"joinCode");
                 var main=FindObjectOfType<uGUI_MainMenu>();
                 var connect=AccessTools.Method(typeof(DivePlugin),"JoinFromMenu");
+                if(openLan){
+                    if(string.IsNullOrEmpty(openInvite))throw new Exception("open LAN session requested a code");
+                    AccessTools.Field(typeof(DivePlugin),"joinAddress").SetValue(plugin,target);
+                    yield return (IEnumerator)AccessTools.Method(typeof(DivePlugin),"JoinOpen").Invoke(plugin,new object[]{main,openInvite});
+                    Signal("guest-open-lan-"+(phase??"new"));
+                }else{
+                    if(openInvite!=null)throw new Exception("private LAN session advertised its invitation");
                 codeField.SetValue(plugin,"0000000000000000");
                 yield return (IEnumerator)connect.Invoke(plugin,new object[]{main});
                 if(Player.main || AccessTools.Field(typeof(DivePlugin),"launch").GetValue(plugin)!=null)throw new Exception("wrong invitation accepted");
                 Signal("guest-denied-wrong-code");
                 codeField.SetValue(plugin,File.ReadAllText(Path.Combine(signals,"lan-invite")));
                 yield return (IEnumerator)connect.Invoke(plugin,new object[]{main});
+                }
                 if(AccessTools.Field(typeof(DivePlugin),"launch").GetValue(plugin)==null)throw new Exception("LAN join: "+AccessTools.Field(typeof(DivePlugin),"lanMessage").GetValue(plugin));
             }
         }
@@ -154,7 +164,7 @@ public partial class PairQA:BaseUnityPlugin
             yield return SaveLoadManager.main.LoadSlotsAsync();
             if(SaveLoadManager.main.GetActiveSlotNames().Length!=1)throw new Exception("Expected one saved world");
             AccessTools.Method(typeof(uGUI_MainMenu),"LoadMostRecentSavedGame").Invoke(FindObjectOfType<uGUI_MainMenu>(),null);
-        }else AccessTools.Method(typeof(uGUI_MainMenu),"StartNewGameAsync").Invoke(FindObjectOfType<uGUI_MainMenu>(),new object[]{(soak || Environment.GetEnvironmentVariable("DIVELINK_QA_COAST")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_CACHES")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_GATE")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_FROZEN")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_SPIRES")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_TOWER")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_BAY")=="1" || landing || Environment.GetEnvironmentVariable("DIVELINK_QA_CABIN_TRIP")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_FRUIT")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_GROUND")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_BED")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_RESPAWN")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_VEHICLES")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_ARCHITECT")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_RESEARCH")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_SANCTUARY")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_PREDATOR")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_EXPEDITION")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_BASE")=="1")?GameModePresetId.Survival:GameModePresetId.Creative,null});
+        }else AccessTools.Method(typeof(uGUI_MainMenu),"StartNewGameAsync").Invoke(FindObjectOfType<uGUI_MainMenu>(),new object[]{(soak || Environment.GetEnvironmentVariable("DIVELINK_QA_COAST")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_CACHES")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_GATE")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_FROZEN")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_SPIRES")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_TOWER")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_BAY")=="1" || landing || Environment.GetEnvironmentVariable("DIVELINK_QA_CABIN_TRIP")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_FRUIT")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_GROUND")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_BED")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_RESPAWN")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_VEHICLES")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_ARCHITECT")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_RESEARCH")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_SANCTUARY")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_PREDATOR")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_EXPEDITION")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_BASE")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_MARG")=="1" || Environment.GetEnvironmentVariable("DIVELINK_QA_DAMAGED_TRAIN")=="1")?GameModePresetId.Survival:GameModePresetId.Creative,null});
         while(!Player.main||!LargeWorld.main||LargeWorld.main.streamer==null||SaveLoadManager.main.isLoading||Player.main.GetPDA()==null)yield return null;
         var intro=new Harmony("local.divelink.qa.continue");
         var key=AccessTools.Method(typeof(GameInput),"AnyKeyDown");
@@ -179,7 +189,7 @@ public partial class PairQA:BaseUnityPlugin
             if(GameModeManager.GetCurrentPresetId().ToString()!=File.ReadAllText(Path.Combine(signals,"host-lan-mode")))throw new Exception("different LAN guest mode");
             const string receipt="DiveLink.QA.LanGuestMarker";
             if(phase=="reload"){
-                if(role=="guest" && !Story.StoryGoalManager.main.completedGoals.Contains(receipt))throw new Exception("LAN join loaded different guest progress");
+                if(role=="guest" && (SaveLoadManager.main.GetCurrentSlot()!="slot0001" || !Story.StoryGoalManager.main.completedGoals.Contains(receipt)))throw new Exception("LAN join loaded different guest progress");
                 Signal(role+"-lan-restored");yield break;
             }
             if(role=="guest")Story.StoryGoalManager.main.completedGoals.Add(receipt);
@@ -193,6 +203,10 @@ public partial class PairQA:BaseUnityPlugin
             yield return AwaitLoot(()=>Has("guest-lan-saved") && Has("host-lan-saved"),"both saves ready",120);
             Signal(role+"-pass");Application.Quit();yield break;
         }
+        if(Environment.GetEnvironmentVariable("DIVELINK_QA_CROSSWORM")=="1"){yield return CrossWormZone();yield break;}
+        if(Environment.GetEnvironmentVariable("DIVELINK_QA_CHARGERS")=="1"){yield return SharedCharger(phase);yield break;}
+        if(Environment.GetEnvironmentVariable("DIVELINK_QA_DAMAGED_TRAIN")=="1"){yield return DamagedTrain(phase);yield break;}
+        if(Environment.GetEnvironmentVariable("DIVELINK_QA_MARG")=="1"){yield return MargueritTrip();yield break;}
         if(Environment.GetEnvironmentVariable("DIVELINK_QA_FITTINGS")=="1"){yield return CheckVehicleUpgrades();yield break;}
         if(Environment.GetEnvironmentVariable("DIVELINK_QA_DRILL_SLOT")=="1"){
             if(phase=="reload")yield return ReloadDrill();else yield return OtherVehicles();yield break;

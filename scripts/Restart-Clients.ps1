@@ -1,4 +1,4 @@
-param([string]$TestDir,[array]$Jobs,[string]$Code,[string]$Tag,[int]$Timeout,[switch]$SavedBuild)
+﻿param([string]$TestDir,[array]$Jobs,[string]$Code,[string]$Tag,[int]$Timeout,[switch]$SavedBuild)
 $ErrorActionPreference='Stop'
 $running=@{}
 function Start-Client([string]$Role,[string]$Phase){
@@ -8,7 +8,11 @@ function Start-Client([string]$Role,[string]$Phase){
     $launch=@($mode,'127.0.0.1',$Code)
     if($env:DIVELINK_QA_CLEAN_GUEST -eq '1' -and $Role -eq 'guest' -and $Phase -eq 'crash'){$launch+='slot0000'}
     if($env:DIVELINK_QA_LAN_MENU -ne "1"){[IO.File]::WriteAllLines("$dir/BepInEx/config/DiveLinkLaunch.txt",$launch)}
-    $p=Start-Process "$dir/SubnauticaZero.exe" -ArgumentList "-batchmode -nographics -noaudio -job-worker-count 4 -logFile $Tag-$Phase.log" -WorkingDirectory $dir -WindowStyle Hidden -PassThru
+    if($desktop -and ($env:DIVELINK_QA_DAMAGED_TRAIN -eq '1' -or $env:DIVELINK_QA_CHARGERS -eq '1')){
+        $p=$desktop.Start($dir,"-screen-fullscreen 0 -screen-width 800 -screen-height 450 -job-worker-count 4 -logFile $Tag-$Phase.log")
+    }else{
+        $p=Start-Process "$dir/SubnauticaZero.exe" -ArgumentList "-batchmode -nographics -noaudio -job-worker-count 4 -logFile $Tag-$Phase.log" -WorkingDirectory $dir -WindowStyle Hidden -PassThru
+    }
     $running[$Role]=$p;$p.PriorityClass='BelowNormal'
 }
 function Wait-Signal([string]$Name){
@@ -43,9 +47,29 @@ try{
     if($env:DIVELINK_QA_LAN_MENU -eq '1'){
         Start-Client host reload
         Wait-Signal host-lan-restored-world
+        $solo=Join-Path $TestDir 'guest/saves/slot0000/gameinfo.json'
+        $raw=[IO.File]::ReadAllText($solo)
+        $occupied=[regex]::Replace($raw,'("startTicks"\s*:\s*)\d+', '${1}999')
+        if($occupied -eq $raw){throw 'Could not stage an occupied test slot'}
+        [IO.File]::WriteAllText($solo,$occupied)
         Start-Client guest reload
         Wait-Signal guest-lan-restored
         Wait-Signal host-lan-restored
+        if([IO.File]::ReadAllText($solo) -cne $occupied -or !(Test-Path (Join-Path $TestDir 'guest/saves/slot0001/gameinfo.json'))){throw 'Guest save collision on LAN restore'}
+        return
+    }
+    if($env:DIVELINK_QA_CHARGERS -eq '1'){
+        Start-Client host reload
+        Wait-Signal host-charger-save-restored
+        Start-Client guest reload
+        Wait-Signal guest-charger-save-restored
+        return
+    }
+    if($env:DIVELINK_QA_DAMAGED_TRAIN -eq '1'){
+        Start-Client host reload
+        Wait-Signal host-detached-restored
+        Start-Client guest reload
+        Wait-Signal guest-detached-restored
         return
     }
     if($env:DIVELINK_QA_DRILL_SLOT -eq '1'){

@@ -42,7 +42,14 @@ public partial class PairQA
                     }
                 }
                 float before=relay.GetPower();Signal("fabricator-"+recipe);
-                while(!Has("guest-made-"+recipe))yield return null;
+                while(!Has("guest-made-"+recipe)){
+                    if(Has("describe-"+recipe)){
+                        var station=SharedStation.Active;
+                        Logger.LogInfo("Craft "+recipe+" relay="+relay.GetPower()+" ready="+AccessTools.Method(typeof(SharedStation),"CanUseFabricator").Invoke(null,new object[]{habitat,bin})+" response="+AccessTools.Field(typeof(SharedStation),"response").GetValue(station)+" view="+View().items.Length);
+                        throw new Exception("Guest craft did not finish: "+recipe);
+                    }
+                    yield return null;
+                }
                 if(Math.Abs(relay.GetPower()-(before-5))>.1)throw new Exception("Wrong energy charge for "+recipe);
             }else{
                 BoxView box=null;ItemView[] available=null;
@@ -56,7 +63,10 @@ public partial class PairQA
                     }
                     yield return null;
                 }
-                Player.main.SetPosition(box.pos+Vector3.up);yield return new WaitForSecondsRealtime(.8f);
+                // Keep the operator at the test locker while the host receives their updated position.
+                var operatorPosition=box.pos+Vector3.up;
+                float approach=Time.realtimeSinceStartup+.9f;
+                while(Time.realtimeSinceStartup<approach){Player.main.SetPosition(operatorPosition);yield return null;}
                 var selected=TechData.GetIngredients(recipe).SelectMany(cost=>available.Where(i=>ItemData.Type(i.kind)==cost.techType.ToString())
                     .OrderBy(i=>i.id,StringComparer.Ordinal).Take(cost.amount)).ToArray();
                 var inputs=string.Join(":",selected.Select(i=>i.id+"."+i.version).ToArray());
@@ -64,9 +74,17 @@ public partial class PairQA
                 var args=new object[]{box.id,CargoStore.Id(View().world+"|"+box.id+"|"+recipe+"|"+inputs),0,"craft:"+recipe+":"+inputs};
                 request.Invoke(SharedStation.Active,args);
                 int expected=available.Count(i=>i.kind==recipe.ToString())+TechData.GetCraftAmount(recipe);
-                while(View().items.Count(i=>i.owner=="B"+box.id && i.kind==recipe.ToString())!=expected)yield return null;
+                float deadline=Time.realtimeSinceStartup+12;
+                while(View().items.Count(i=>i.owner=="B"+box.id && i.kind==recipe.ToString())!=expected){
+                    Player.main.SetPosition(operatorPosition);
+                    if(Time.realtimeSinceStartup>deadline){
+                        Signal("describe-"+recipe);
+                        throw new Exception("Craft result missing: "+recipe+" distance="+Vector3.Distance(Player.main.transform.position,box.pos)+" inputs="+inputs+" ledger="+View().items.Length+" status="+AccessTools.Field(typeof(SharedStation),"status").GetValue(SharedStation.Active));
+                    }
+                    yield return null;
+                }
                 request.Invoke(SharedStation.Active,args);yield return new WaitForSecondsRealtime(1.5f);
-                if(View().items.Any(i=>selected.Any(spent=>spent.id==i.id)) ||
+                if(selected.Any(spent=>!View().items.Any(i=>i.id==spent.id && i.owner=="C"+(string)args[1] && i.version==spent.version+1)) ||
                     View().items.Count(i=>i.owner=="B"+box.id)!=available.Length-selected.Length+TechData.GetCraftAmount(recipe))
                     throw new Exception("Inputs or outputs diverged for "+recipe);
                 Signal("guest-made-"+recipe);

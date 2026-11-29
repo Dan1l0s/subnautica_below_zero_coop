@@ -39,12 +39,28 @@ internal class Launcher : Form
     }
     void Add(Control c,string caption,int x,int y,int w,int h)
     {c.Text=caption;c.SetBounds(x,y,w,h);Controls.Add(c);}
-    public Launcher()
+    public Launcher(bool preview=false)
     {
-        Text="Dive Link 0.22";ClientSize=new Size(842,506);FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;StartPosition=FormStartPosition.CenterScreen;
+        Text="Dive Link 0.23";ClientSize=new Size(842,506);FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;StartPosition=FormStartPosition.CenterScreen;
         AutoScaleMode=AutoScaleMode.Dpi;BackColor=Color.FromArgb(12,26,39);ForeColor=Color.WhiteSmoke;
         Font=new Font("Segoe UI",10);DoubleBuffered=true;
-        var chart=new DiveChart();chart.SetBounds(0,0,302,506);Controls.Add(chart);
+        var chart=new GamePoster();chart.SetBounds(0,0,302,506);Controls.Add(chart);
+        var update=new Button{Visible=false};
+        Add(update,"",631,26,174,31);
+        ReleaseUpdate available=null;
+        if(!preview)Shown+=async (sender,args)=>{
+            try{
+                available=await ReleaseUpdate.Check(ReleaseUpdate.Repository());
+                if(!IsDisposed && available!=null){update.Text="Обновить до "+available.VersionText;update.Visible=true;update.BringToFront();}
+            }catch(Exception ex){Debug.WriteLine(ex.Message);}
+        };
+        update.Click+=async (sender,args)=>{
+            update.Enabled=false;
+            try{
+                var installer=await available.Download();
+                Process.Start(installer);Close();
+            }catch(Exception error){MessageBox.Show(error.Message,Text);update.Enabled=true;}
+        };
         var title=new Label{Font=new Font("Segoe UI Semibold",21),ForeColor=Color.White};Add(title,"Совместная игра",335,21,465,46);
         Add(host,"Создать сессию",338,80,205,30);Add(guest,"Присоединиться",568,80,225,30);
         Add(new Label(),"Папка Below Zero",338,132,400,23);Add(game,Detect(),338,159,358,28);
@@ -54,13 +70,17 @@ internal class Launcher : Form
         Add(address,"",338,235,214,30);Add(code,"",573,235,232,30);
         byte[] buf=new byte[8];using(var rng=RandomNumberGenerator.Create())rng.GetBytes(buf);secret=BitConverter.ToString(buf).Replace("-","");
         var invite=new Button();Add(invite,"Скопировать приглашение",338,282,228,33);
+        var openLan=new CheckBox();Add(openLan,"Без пароля по LAN",578,282,227,33);
+        openLan.CheckedChanged+=(s,e)=>{
+            info.Text=openLan.Checked?"Друг сможет войти из списка игр в главном меню.":"Отправьте приглашение другу и загрузите мир.";
+        };
         invite.Click+=(s,e)=>Clipboard.SetText(address.Text+" "+code.Text);
         var play=new Button();Add(play,"",338,342,467,42);
         var open=new Button();Add(open,"Открыть главное меню игры",338,394,467,34);
         Add(info,"",338,448,472,50);info.ForeColor=Color.FromArgb(167,198,210);
-        host.CheckedChanged+=(s,e)=>{address.ReadOnly=false;code.ReadOnly=host.Checked;code.Text=host.Checked?secret:"";address.Text=host.Checked?LocalIP():"";invite.Visible=host.Checked;
+        host.CheckedChanged+=(s,e)=>{address.ReadOnly=false;code.ReadOnly=host.Checked;code.Text=host.Checked?secret:"";address.Text=host.Checked?LocalIP():"";invite.Visible=host.Checked;openLan.Visible=host.Checked;
             play.Text=host.Checked?"Создать погружение":"Подключиться к хосту";
-            info.Text=host.Checked?"Отправьте приглашение другу и загрузите мир.":"Лаунчер загрузит сохранение гостя с компьютера хоста.";};
+            info.Text=host.Checked && openLan.Checked?"Друг сможет войти из списка игр в главном меню.":host.Checked?"Отправьте приглашение другу и загрузите мир.":"Лаунчер загрузит сохранение гостя с компьютера хоста.";};
         host.Checked=true;
         foreach(Control c in Controls){
             var button=c as Button;if(button!=null){button.FlatStyle=FlatStyle.Flat;button.FlatAppearance.BorderColor=Color.FromArgb(56,94,110);
@@ -90,7 +110,7 @@ internal class Launcher : Form
                     if(copy!=null)resumeSlot=BelowZeroDive.GuestInstall.Resume(copy,saves,Path.Combine(game.Text,"BepInEx","config","DiveLink"));
                 }
             }
-            Files.WriteAtomic(Path.Combine(game.Text,"BepInEx","config","DiveLinkLaunch.txt"),System.Text.Encoding.UTF8.GetBytes((host.Checked?"host":"join")+"\n"+ip+"\n"+code.Text.Trim()+(resumeSlot==null?"":"\n"+resumeSlot)));
+            Files.WriteAtomic(Path.Combine(game.Text,"BepInEx","config","DiveLinkLaunch.txt"),System.Text.Encoding.UTF8.GetBytes((host.Checked?"host":"join")+"\n"+ip+"\n"+code.Text.Trim()+(host.Checked && openLan.Checked?"\nopen":resumeSlot==null?"":"\n"+resumeSlot)));
             Process.Start(new ProcessStartInfo("steam://rungameid/848450"){UseShellExecute=true});
             info.Text="Игра запускается через Steam. Загрузите свой кооперативный слот. Для прямого соединения нужен доступ к TCP и UDP 28546 на ПК хоста.";
           }catch(Exception ex){MessageBox.Show(ex.Message,Text);}finally{Enabled=true;}
@@ -99,6 +119,6 @@ internal class Launcher : Form
     [STAThread] static void Main(string[] args){
         if(args.Length==6 && args[0]=="--verify-restore"){var data=BelowZeroDive.GuestVault.Exchange(IPAddress.Parse(args[1]),int.Parse(args[5]),args[2],BelowZeroDive.GuestInstall.Account(),null);if(data==null)throw new IOException("Missing guest checkpoint.");BelowZeroDive.GuestInstall.Resume(data,args[3],args[4]);return;}
         if(args.Length==2 && args[0]=="--verify-deploy"){Files.Deploy(args[1]);return;}
-        Application.EnableVisualStyles();if(args.Length==2 && args[0]=="--preview"){using(var form=new Launcher())using(var bitmap=new Bitmap(form.ClientSize.Width,form.ClientSize.Height)){form.ShowInTaskbar=false;form.StartPosition=FormStartPosition.Manual;form.Location=new Point(-20000,-20000);form.FormBorderStyle=FormBorderStyle.None;form.code.Text="DEMO000000000000";form.address.Text="192.168.1.42";form.Show();Application.DoEvents();form.DrawToBitmap(bitmap,form.ClientRectangle);bitmap.Save(args[1],System.Drawing.Imaging.ImageFormat.Png);}return;}Application.Run(new Launcher());
+        Application.EnableVisualStyles();if(args.Length==2 && args[0]=="--preview"){using(var form=new Launcher(true))using(var bitmap=new Bitmap(form.ClientSize.Width,form.ClientSize.Height)){form.ShowInTaskbar=false;form.StartPosition=FormStartPosition.Manual;form.Location=new Point(-20000,-20000);form.FormBorderStyle=FormBorderStyle.None;form.code.Text="DEMO000000000000";form.address.Text="192.168.1.42";form.Show();Application.DoEvents();form.DrawToBitmap(bitmap,form.ClientRectangle);bitmap.Save(args[1],System.Drawing.Imaging.ImageFormat.Png);}return;}Application.Run(new Launcher());
     }
 }

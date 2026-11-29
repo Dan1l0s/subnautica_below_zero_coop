@@ -81,9 +81,13 @@ public partial class PairQA {
                 yield return new WaitForSecondsRealtime(1);
                 if(Inventory.main.GetHeldTool()!=tool)throw new Exception("Cache scanner not equipped");
                 PDAScanner.Result result=default(PDAScanner.Result);
-                limit=Time.realtimeSinceStartup+28;
+                var collider=target.GetComponentsInChildren<Collider>().FirstOrDefault(c=>c.enabled && !c.isTrigger);
+                var aim=collider?collider.bounds.center:target.transform.position;
+                limit=Time.realtimeSinceStartup+45;
                 while(!KnownTech.Contains(recipes[i]) && Time.realtimeSinceStartup<limit){
                     if(!target)break;
+                    if((MainCamera.camera.transform.position-aim).sqrMagnitude>4)Player.main.SetPosition(aim+Vector3.back*1.2f);
+                    MainCameraControl.main.LookAt(aim);
                     if(PDAScanner.scanTarget.gameObject!=target)PDAScanner.scanTarget.Initialize(target);
                     result=(PDAScanner.Result)AccessTools.Method(typeof(ScannerTool),"Scan").Invoke(tool,null);
                     yield return null;
@@ -190,6 +194,44 @@ public partial class PairQA {
             if(!story.IsGoalComplete("ShowGameCredits"))throw new Exception("Native finale did not reach credits. Ship stage="+shipStage+" final completed goals: "+string.Join(",",story.completedGoals.Where(k=>k.IndexOf("endgame",StringComparison.OrdinalIgnoreCase)>=0).ToArray()));
             Signal(role+"-native-credits");
             while(!Has("host-native-credits")||!Has("guest-native-credits"))yield return null;
+        }
+        Signal(role+"-pass");
+    }
+    IEnumerator MargueritTrip(){
+        yield return AwaitLoot(()=>Has("host-ready") && Has("guest-ready"),"both clients",100);
+        var story=Story.StoryGoalManager.main;
+        Func<string,bool> read=key=>story.IsGoalComplete(key) || PDAEncyclopedia.ContainsEntry(key) || PDALog.Contains(key);
+        bool reverse=Environment.GetEnvironmentVariable("DIVELINK_QA_MARG_REVERSE")=="1";
+        foreach(string place in reverse?new[]{"margGreenhouse","margbase"}:new[]{"margbase","margGreenhouse"}){
+            var data=(TeleportCommandData)AccessTools.Field(typeof(GotoConsoleCommand),"data").GetValue(FindObjectOfType<GotoConsoleCommand>());
+            var point=data.locations.First(l=>l.name==place).position;
+            bool visitor=role==(place=="margbase"?"guest":"host");
+            string path=Path.Combine(signals,place+"-story-key");
+            ReturnToWater(visitor?point:site);
+            if(visitor){
+                StoryHandTarget target=null;
+                yield return AwaitLoot(()=>{
+                    target=FindObjectsOfType<StoryHandTarget>().Where(t=>t.isActiveAndEnabled && t.goal!=null &&
+                        !string.IsNullOrEmpty(t.goal.key) && !read(t.goal.key) && (t.transform.position-point).sqrMagnitude<75*75)
+                        .OrderBy(t=>(t.transform.position-point).sqrMagnitude).FirstOrDefault();
+                    return target!=null;
+                },"native story target in "+place,60);
+                string goal=target.goal.key;File.WriteAllText(Path.Combine(signals,place+"-pickup"),goal+" "+target.goal.goalType);
+                Player.main.SetPosition(target.transform.position+Vector3.up);
+                target.OnHandClick(Player.main.GetComponent<GUIHand>());
+                yield return AwaitLoot(()=>read(goal),"local story pickup "+goal,20);
+                File.WriteAllText(path+".tmp",goal);File.Move(path+".tmp",path);
+            }
+            yield return AwaitLoot(()=>File.Exists(path),"visitor picked up PDA "+place,90);
+            string key=File.ReadAllText(path);
+            yield return AwaitLoot(()=>read(key),"shared PDA "+key,40);
+            if(!visitor){
+                ReturnToWater(point);
+                yield return new WaitForSecondsRealtime(8);
+                if(!read(key))throw new Exception("Lost PDA goal on entering "+place);
+            }
+            Signal(role+"-read-"+place);
+            yield return AwaitLoot(()=>Has("host-read-"+place) && Has("guest-read-"+place),"both confirmed "+key);
         }
         Signal(role+"-pass");
     }
@@ -328,10 +370,60 @@ public partial class PairQA {
         Signal(role+"-pass");
     }
     readonly bool wormPair=Environment.GetEnvironmentVariable("DIVELINK_QA_WORM_PAIR")=="1";
+    IEnumerator CrossWormZone(){
+        yield return AwaitLoot(()=>Has("host-ready") && Has("guest-ready"),"worm runners ready",110);
+        var siteAt=new Vector3(-1095.6f,51,567);
+        ReturnToWater(siteAt);
+        IceWormJumpScareTrigger trigger=null;
+        yield return AwaitLoot(()=>{
+            trigger=FindObjectsOfType<IceWormJumpScareTrigger>().FirstOrDefault(t=>t.name=="IceWormJumpScareTrigger (40)");
+            return trigger && trigger.GetComponent<Collider>() && IceWormPhantomManager.main;
+        },"same Arctic Spires encounter",60);
+        var bounds=trigger.GetComponent<Collider>().bounds;
+        float side=role=="host"?-1:1;
+        var start=bounds.center+Vector3.right*side*(Mathf.Min(bounds.extents.x,22)+5);
+        RaycastHit floor;
+        yield return AwaitLoot(()=>Physics.Raycast(start+Vector3.up*70,Vector3.down,out floor,140,Physics.DefaultRaycastLayers,QueryTriggerInteraction.Ignore),"terrain in Spires",45);
+        Physics.Raycast(start+Vector3.up*70,Vector3.down,out floor,140,Physics.DefaultRaycastLayers,QueryTriggerInteraction.Ignore);
+        Player.main.SetPosition(floor.point+Vector3.up*1.5f);
+        var motor=AccessTools.Method(typeof(PlayerMotor),"Update");
+        var hooks=new Harmony("local.divelink.qa.crossworm");
+        var contact=AccessTools.Method(typeof(IceWormDamageTrigger),"OnTriggerEnter");
+        hooks.Patch(contact,prefix:new HarmonyMethod(typeof(PairQA),"BeforeWormContact"),postfix:new HarmonyMethod(typeof(PairQA),"AfterWormContact"));
+        hooks.Patch(motor,postfix:new HarmonyMethod(typeof(PairQA),"Swim"));
+        Signal(role+"-at-worm-edge");
+        yield return AwaitLoot(()=>Has("host-at-worm-edge") && Has("guest-at-worm-edge"),"runners on opposite sides",90);
+        int starts=0,passes=0;float closest=float.MaxValue;bool active=false;
+        float destinationSide=-side;
+        var samples=new System.Collections.Generic.List<string>();
+        var startPosition=Player.main.transform.position;
+        try{
+            float until=Time.realtimeSinceStartup+145;
+            while(Time.realtimeSinceStartup<until && Player.main.IsAlive()){
+                var position=Player.main.transform.position;
+                var goal=bounds.center+Vector3.right*destinationSide*(bounds.extents.x+4);
+                var direction=new Vector3(goal.x-position.x,0,goal.z-position.z);
+                if(direction.magnitude<2){passes++;destinationSide=-destinationSide;}
+                closest=Mathf.Min(closest,Vector2.Distance(new Vector2(position.x,position.z),new Vector2(bounds.center.x,bounds.center.z)));
+                if(direction.sqrMagnitude>1)MainCameraControl.main.LookAt(position+direction+Vector3.up);
+                swimming=true;swimInput=Vector3.forward;
+                var playing=IceWormPhantomManager.main.IsPlayingAnimation;
+                if(!active && playing){starts++;samples.Add("begin "+DateTime.UtcNow.Ticks);}
+                if(active && !playing)samples.Add("end "+DateTime.UtcNow.Ticks);
+                active=playing;
+                yield return null;
+            }
+        }finally{swimming=false;swimInput=Vector3.forward;hooks.Unpatch(motor,HarmonyPatchType.Postfix,hooks.Id);hooks.Unpatch(contact,HarmonyPatchType.All,hooks.Id);}
+        float travelled=(Player.main.transform.position-startPosition).magnitude;
+        File.WriteAllText(Path.Combine(signals,role+"-worm-crossing.txt"),"nativeStarts="+starts+" damage="+wormDamage+" closest="+closest+" travelled="+travelled+" passes="+passes+"\n"+string.Join("\n",samples.ToArray()));
+        if(travelled<2 && passes==0)throw new Exception("Runner did not advance "+role);
+        Signal(role+"-pass");
+    }
     IEnumerator SpiresTrip(){
         while(!Has("host-ready") || !Has("guest-ready"))yield return null;
         var net=(DiveLink)AccessTools.Field(typeof(Fleet),"link").GetValue(Fleet.Active);
-        if(role=="guest"){
+        string attacker=Environment.GetEnvironmentVariable("DIVELINK_QA_WORM_HOST")=="1"?"host":"guest";
+        if(role==attacker){
             IceWormTrigger encounter=null;
             foreach(var x in new[]{-1100,-900,-1300,-1450}){
                 foreach(var z in new[]{600,400,800,200}){
@@ -399,7 +491,7 @@ public partial class PairQA {
             }
             while(!Has("guest-on-spires"))yield return null;
         }
-        if(wormPair && role=="host"){
+        if(wormPair && role!=attacker){
             while(!Has("worm-location"))yield return null;
             var at=JsonUtility.FromJson<Vector3>(File.ReadAllText(Path.Combine(signals,"worm-location")));
             var spot=at+Vector3.right*30;
@@ -410,6 +502,9 @@ public partial class PairQA {
             if(!manager)throw new Exception("Witness worm manager missing");
             var remoteModel=manager.CinematicWorm;
             File.WriteAllLines(Path.Combine(signals,"worm-witness-rig.txt"),remoteModel?remoteModel.GetComponentsInChildren<SkinnedMeshRenderer>(true).Select(s=>s.name+" "+s.bones.Length+" at="+s.bounds.center).ToArray():new[]{"no model"});
+            var witness=new Harmony("local.divelink.qa.wormwitness");
+            var contact=AccessTools.Method(typeof(IceWormDamageTrigger),"OnTriggerEnter");
+            witness.Patch(contact,prefix:new HarmonyMethod(typeof(PairQA),"BeforeWormContact"),postfix:new HarmonyMethod(typeof(PairQA),"AfterWormContact"));
             Signal("host-watching-worm");
             bool seen=false;
             float minRange=float.PositiveInfinity;
@@ -431,6 +526,9 @@ public partial class PairQA {
                 }
                 yield return null;
             }
+            witness.Unpatch(contact,HarmonyPatchType.All,witness.Id);
+            if(wormHitCount!=0)throw new Exception("Witness took damage from a remote worm");
+            File.WriteAllText(Path.Combine(signals,"worm-observer.txt"),role+" nativeDamage="+wormDamage);
             Destroy(baked);File.WriteAllText(Path.Combine(signals,"witness-worm.txt"),"animated="+seen+" closest="+minRange+" observer="+Player.main.transform.position+" samples="+samples+" mesh motion="+deformation);
             if(!seen || minRange>45 || samples<2 || deformation<.01f)throw new Exception("Nearby witness missed guest worm");
         }

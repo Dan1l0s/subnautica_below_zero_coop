@@ -7,9 +7,14 @@ namespace BelowZeroDive {
     public sealed partial class Fleet {
         static string SlotKey(string craft,string slot){return CargoStore.Id("vehicle-slot|"+craft+"|"+slot);}
         static string ProjectionId(string craft,string slot){return new Guid(SlotKey(craft,slot)).ToString("D");}
-        internal static bool IsFittingType(EquipmentType type){return Array.IndexOf(fittingTypes,type)>=0;}
+        internal static bool IsFittingType(EquipmentType type){return Array.IndexOf(fittingTypes,type)>=0 || ChargerSlot(type);}
         internal string FittingTarget(Equipment equipment,string slot){
-            if(equipment==null || string.IsNullOrEmpty(slot) || Array.IndexOf(fittingTypes,Equipment.GetSlotType(slot))<0)return null;
+            if(equipment==null || string.IsNullOrEmpty(slot))return null;
+            if(ChargerSlot(Equipment.GetSlotType(slot))){
+                Charger device;
+                return chargers.TryGetValue(equipment,out device) && device?"S"+DeviceKey(device,slot):null;
+            }
+            if(Array.IndexOf(fittingTypes,Equipment.GetSlotType(slot))<0)return null;
             foreach(var craft in list.Values){
                 if(craft.c && Loadout(craft.c)==equipment)return "S"+SlotKey(craft.id,slot);
             }
@@ -21,11 +26,16 @@ namespace BelowZeroDive {
                 var eq=Loadout(craft.c);if(eq==null)continue;
                 foreach(var name in Slots(eq))if("S"+SlotKey(craft.id,name)==target){equipment=eq;slot=name;return true;}
             }
+            foreach(var pair in chargers){
+                var device=pair.Value;if(!device || (device.transform.position-point).sqrMagnitude>64)continue;
+                foreach(var entry in device.slotDefinitions)if("S"+DeviceKey(device,entry.id)==target){equipment=pair.Key;slot=entry.id;return true;}
+            }
             equipment=null;slot=null;return false;
         }
         float nextFittings;
         void RefreshFittings(){
             var station=SharedStation.Active;if(station==null || !station.HasFittingState)return;
+            RefreshDevices();
             foreach(var dead in desiredFittings.Keys.Where(eq=>!eq.owner).ToArray())desiredFittings.Remove(dead);
             foreach(var craft in list.Values){
                 var eq=Loadout(craft.c);if(eq!=null)SyncFittings(craft,eq);
@@ -113,6 +123,9 @@ namespace BelowZeroDive {
                 var current=store.Find(f[3]);
                 var installed=eq.GetItemInSlot(slot);
                 if(installed==null || !((IItemsContainer)eq).AllowedToRemove(installed.item,true))return true;
+                if(current!=null && current.Owner==owner && Fleet.ChargerSlot(Equipment.GetSlotType(slot)) && version<=current.Version){
+                    RecordCharge(current,installed.item,true);current=store.Find(f[3]);version=current.Version;
+                }
                 if(current!=null && store.Move(current.Id,current.Kind,owner,"N"+diver,version)){response=f[0]+",ok";scanAt=0;}
             }
             return true;

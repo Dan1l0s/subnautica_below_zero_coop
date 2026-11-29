@@ -30,6 +30,9 @@ class VaultCheck
             var info=Path.Combine(native,"gameinfo.json");File.WriteAllText(info,"{\"dateTicks\":22,\"startTicks\":11}");
             File.WriteAllText(Path.Combine(native,"global-objects.bin"),"inventory-fixture");
             File.WriteAllText(Path.Combine(native,"scene-objects.bin"),"position-fixture");
+            string receipt=Path.Combine("delivery-slots",Account,World+".id");
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(config,receipt)));
+            File.WriteAllText(Path.Combine(config,receipt),"slot0000");
             var bytes=GuestSave.Capture(saves,"slot0000",config,"slot0000",World);
             string vaultDir=Path.Combine(root,"host");
             Func<Process> start=()=>{
@@ -65,13 +68,23 @@ class VaultCheck
             GuestInstall.Resume(recovered,Path.Combine(clean,"saves"),Path.Combine(clean,"config"));
             Require(File.Exists(Path.Combine(clean,"DiveLinkGuestBackups","slot0000","gameinfo.json")),"repeat join keeps one recoverable previous native slot");
             File.WriteAllText(Path.Combine(clean,"saves","slot0000","gameinfo.json"),"{\"startTicks\":999}");
-            refused=false;try{GuestInstall.Resume(recovered,Path.Combine(clean,"saves"),Path.Combine(clean,"config"));}catch(IOException){refused=true;}
-            Require(refused && File.ReadAllText(Path.Combine(clean,"saves","slot0000","gameinfo.json")).Contains("999"),"solo slot collision never overwrites another world");
+            string remapped=GuestInstall.Resume(recovered,Path.Combine(clean,"saves"),Path.Combine(clean,"config"));
+            Require(remapped=="slot0001" && File.ReadAllText(Path.Combine(clean,"saves","slot0000","gameinfo.json")).Contains("999"),"solo slot preserved and guest restored separately");
+            Require(File.ReadAllText(Path.Combine(clean,"config",receipt))==remapped,"delivery bound to restored slot");
+            Require(remapped==GuestInstall.Resume(recovered,Path.Combine(clean,"saves"),Path.Combine(clean,"config")),"repeat join reuses remapped slot");
             File.WriteAllText(info,"{\"dateTicks\":21,\"startTicks\":11}");
             refused=false;try{GuestVault.Exchange(IPAddress.Loopback,port,Secret,Account,GuestSave.Capture(saves,"slot0000",config,"slot0000",World));}catch(IOException){refused=true;}
             Require(refused && bytes.SequenceEqual(GuestVault.Exchange(IPAddress.Loopback,port,Secret,Account,null)),"stale upload cannot replace confirmed checkpoint");
             refused=false;try{GuestVault.Exchange(IPAddress.Loopback,port,"0000000000000000",Account,null);}catch(IOException){refused=true;}
             Require(refused,"incorrect invitation cannot download save");
+            File.WriteAllText(info,"{\"dateTicks\":24,\"startTicks\":11}");
+            string cache=Path.Combine(native,"CellsCache");Directory.CreateDirectory(cache);
+            var bulk=new byte[32*1024*1024];new Random(46).NextBytes(bulk);
+            File.WriteAllBytes(Path.Combine(cache,"baked-batch-cells-0-0-0-grp0.zip"),bulk);
+            var large=GuestSave.Capture(saves,"slot0000",config,"slot0000",World);
+            GuestVault.Exchange(IPAddress.Loopback,port,Secret,Account,large);
+            var downloaded=GuestVault.Exchange(IPAddress.Loopback,port,Secret,Account,null);
+            Require(large.SequenceEqual(downloaded),"32 MiB checkpoint round trip over TCP");
         }finally{if(host!=null){if(!host.HasExited)host.Kill();host.WaitForExit();host.Dispose();}if(Directory.Exists(root))Directory.Delete(root,true);}
     }
 }

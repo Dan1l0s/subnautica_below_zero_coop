@@ -67,7 +67,7 @@ namespace BelowZeroDive {
         readonly HashSet<Equipment> fitting=new HashSet<Equipment>();
         Equipment applyingFitting;
         internal bool LockedFitting(Equipment eq,string slot){
-            return eq!=applyingFitting && desiredFittings.ContainsKey(eq) && Array.IndexOf(fittingTypes,Equipment.GetSlotType(slot))>=0;
+            return eq!=applyingFitting && ((desiredFittings.ContainsKey(eq) && Array.IndexOf(fittingTypes,Equipment.GetSlotType(slot))>=0) || (chargers.ContainsKey(eq) && ChargerSlot(Equipment.GetSlotType(slot))));
         }
         void ReceiveFittings(Craft craft,string specification){
             var eq=Loadout(craft.c);if(eq==null)return;
