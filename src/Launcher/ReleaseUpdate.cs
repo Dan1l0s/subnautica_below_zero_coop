@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
 internal sealed class ReleaseUpdate {
-    internal const string Current="0.23";
+    internal const string Current="0.23.1";
     internal class Asset {public string name {get;set;} public string digest {get;set;} public long size {get;set;} public string browser_download_url {get;set;} }
     internal class Release {public string tag_name {get;set;} public bool draft {get;set;} public bool prerelease {get;set;} public Asset[] assets {get;set;} }
     internal readonly string VersionText;

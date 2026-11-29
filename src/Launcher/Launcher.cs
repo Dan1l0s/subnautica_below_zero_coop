@@ -41,7 +41,7 @@ internal class Launcher : Form
     {c.Text=caption;c.SetBounds(x,y,w,h);Controls.Add(c);}
     public Launcher(bool preview=false)
     {
-        Text="Dive Link 0.23";ClientSize=new Size(842,506);FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;StartPosition=FormStartPosition.CenterScreen;
+        Text="Dive Link 0.23.1";ClientSize=new Size(842,506);FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;StartPosition=FormStartPosition.CenterScreen;
         AutoScaleMode=AutoScaleMode.Dpi;BackColor=Color.FromArgb(12,26,39);ForeColor=Color.WhiteSmoke;
         Font=new Font("Segoe UI",10);DoubleBuffered=true;
         var chart=new GamePoster();chart.SetBounds(0,0,302,506);Controls.Add(chart);

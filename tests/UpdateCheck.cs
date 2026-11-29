@@ -19,7 +19,7 @@ class UpdateCheck {
         update.Verify(bytes);
         bytes[0]^=1;
         try{update.Verify(bytes);throw new Exception("Corrupt installer accepted");}catch(InvalidDataException){}
-        foreach(var rejected in new[]{json.Replace("0.24","0.23.0"),json.Replace("0.24","0.23"),json.Replace("0.24","0.22"),json.Replace("github.com/","other.invalid/"),json.Replace(hash,"missing"),json.Replace("false","true")})
+        foreach(var rejected in new[]{json.Replace("0.24",ReleaseUpdate.Current),json.Replace("0.24","0.23.0"),json.Replace("0.24","0.23"),json.Replace("0.24","0.22"),json.Replace("github.com/","other.invalid/"),json.Replace(hash,"missing"),json.Replace("false","true")})
             if(ReleaseUpdate.Select(rejected,repo)!=null)throw new Exception("Unexpected update");
         Console.WriteLine("PASS upgrade, current version, downgrade, prerelease, canonical asset and digest");
     }

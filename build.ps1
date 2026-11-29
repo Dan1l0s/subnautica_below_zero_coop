@@ -1,4 +1,4 @@
-﻿param([string]$GameDirectory,[switch]$CompileTests,[switch]$TestsOnly,[switch]$PackageOnly,[ValidatePattern('^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$')][string]$ReleaseRepository)
+﻿param([string]$GameDirectory,[switch]$CompileTests,[switch]$TestsOnly,[switch]$PackageOnly,[ValidatePattern('^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$')][string]$ReleaseRepository='Dan1l0s/subnautica_below_zero_coop')
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath $PSScriptRoot
 if(!$GameDirectory){
@@ -46,7 +46,7 @@ if(!$TestsOnly){
     $repositoryPath=Join-Path $buildRoot 'release-repository.txt'
     [IO.File]::WriteAllText($repositoryPath,[string]$ReleaseRepository)
     Compile ($forms+@('/r:System.Net.Http.dll','/r:System.Web.Extensions.dll',"/resource:$repositoryPath,release-repository","/resource:src/Launcher/Assets/BelowZero.jpg,below-zero-poster","/resource:$archive,payload","/out:$launcher",(Resolve-Path src/Launcher/ReleaseUpdate.cs).Path,$shared,(Resolve-Path src/Launcher/Launcher.cs).Path,(Resolve-Path src/Launcher/GamePoster.cs).Path)+$guestFiles)
-    $setup=Join-Path (Resolve-Path artifacts) 'DiveLink-Setup-0.23.exe'
+    $setup=Join-Path (Resolve-Path artifacts) 'DiveLink-Setup-0.23.1.exe'
     Compile ($forms+@("/resource:$launcher,launcher","/out:$setup",$shared,(Resolve-Path src/Launcher/Setup.cs).Path))
 }
 if($CompileTests -or $TestsOnly){
