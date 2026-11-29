@@ -28,7 +28,7 @@ internal sealed class ReleaseUpdate {
     }
     internal static async Task<ReleaseUpdate> Check(string repository){
         if(!Regex.IsMatch(repository,@"\A[A-Za-z0-9-]+/[A-Za-z0-9_.-]+\z"))throw new InvalidDataException("Не задан репозиторий обновлений.");
-        string url="https://github.com/"+repository+"/releases/latest/download/update.json";
+        string url="https://github.com/"+repository+"/releases/latest/download/update.json?check="+Guid.NewGuid().ToString("N");
         using(var response=await http.GetAsync(url)){
             if(response.StatusCode!=System.Net.HttpStatusCode.NotFound){
                 response.EnsureSuccessStatusCode();
