@@ -151,7 +151,7 @@ public partial class PairQA {
                 AccessTools.Method(typeof(Player),"OnPlayerPositionCheat").Invoke(Player.main,null);
                 yield return new WaitForSecondsRealtime(4);
                 var deposits=((System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<string,GameObject>>)
-                    naturalObjects.Invoke(Harvest.Active,null)).Where(p=>p.Value && p.Value.activeInHierarchy).ToArray();
+                    naturalObjects.Invoke(Harvest.Active,new object[]{dive})).Where(p=>p.Value && p.Value.activeInHierarchy).ToArray();
                 rock=FindObjectsOfType<BreakableResource>().Where(r=>r && Vector3.Distance(r.transform.position,dive)<100 && keyOf.Invoke(null,new object[]{r})!=null)
                     .OrderByDescending(r=>deposits.Count(p=>Vector3.Distance(p.Value.transform.position,r.transform.position)<26)).FirstOrDefault();
                 if(rock)break;
@@ -166,7 +166,7 @@ public partial class PairQA {
         yield return new WaitForSecondsRealtime(5);
         var natural=AccessTools.Method(typeof(Harvest),"Natural");
         Func<string[]> population=()=>((System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<string,GameObject>>)
-            natural.Invoke(Harvest.Active,null)).Where(pair=>pair.Value && pair.Value.activeInHierarchy &&
+            natural.Invoke(Harvest.Active,new object[]{seafloor})).Where(pair=>pair.Value && pair.Value.activeInHierarchy &&
                 Vector3.Distance(pair.Value.transform.position,seafloor)<30).Select(pair=>pair.Key).Distinct().OrderBy(key=>key,StringComparer.Ordinal).ToArray();
         var listPath=Path.Combine(signals,"host-native-resources");
         if(role=="host")File.WriteAllLines(listPath,population());
@@ -484,7 +484,14 @@ public partial class PairQA {
         }
         Signal(role+"-pass");
     }
+    static int scanNotices;
+    static void CaptureScanNotice(string __0){
+        if(__0!=null && __0.StartsWith("Новый скан:",StringComparison.Ordinal))scanNotices++;
+    }
     IEnumerator ResearchTrip(){
+        var noticeHook=new Harmony("local.divelink.qa.scannotice");
+        noticeHook.Patch(AccessTools.Method(typeof(ErrorMessage),"AddMessage"),postfix:new HarmonyMethod(typeof(PairQA),"CaptureScanNotice"));
+
         yield return EquipDiveTank();
         while(!Has("host-ready") || !Has("guest-ready"))yield return null;
         var manager=WeatherManager.main;
@@ -524,7 +531,7 @@ public partial class PairQA {
             else{
                 var stray=Instantiate(asset.GetResult(),point+Vector3.right*4,Quaternion.identity);
                 yield return AwaitLoot(()=>{
-                    var match=FindObjectsOfType<TechTag>().FirstOrDefault(tag=>tag.type==kind && Vector3.Distance(tag.transform.position,point)<.15f);
+                    var match=FindObjectsOfType<PrefabIdentifier>().FirstOrDefault(tag=>CraftData.GetTechType(tag.gameObject)==kind && Vector3.Distance(tag.transform.position,point)<.15f);
                     if(match)obj=match.gameObject;
                     return obj && !stray.activeInHierarchy;
                 },"host fragment replicated and guest-only fragment removed",30);
@@ -550,11 +557,12 @@ public partial class PairQA {
             if(i+1<entry.totalFragments){
                 while((!PDAScanner.GetPartialEntryByKey(kind,out partial) || partial.unlocked!=i+1) && Time.realtimeSinceStartup<until)yield return null;
                 if(!PDAScanner.GetPartialEntryByKey(kind,out partial) || partial.unlocked!=i+1)throw new Exception("Missing shared fragment "+i);
-                if(obj){PDAScanner.scanTarget.Initialize(obj);if(PDAScanner.Scan()!=PDAScanner.Result.Known)throw new Exception("Duplicate fragment accepted");}
+                if(obj && obj.activeInHierarchy){PDAScanner.scanTarget.Initialize(obj);if(PDAScanner.Scan()!=PDAScanner.Result.Known)throw new Exception("Duplicate fragment accepted");}
             }else{
                 while(!KnownTech.Contains(entry.blueprint) && Time.realtimeSinceStartup<until)yield return null;
                 if(!KnownTech.Contains(entry.blueprint) || !PDAScanner.ContainsCompleteEntry(kind))throw new Exception("Missing shared blueprint");
             }
+            yield return AwaitLoot(()=>scanNotices==i+1,"one native scan notification per fragment");
             Signal(role+"-confirmed-"+i);
             while(!Has("host-confirmed-"+i) || !Has("guest-confirmed-"+i))yield return null;
         }

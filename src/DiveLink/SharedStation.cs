@@ -27,7 +27,7 @@ namespace BelowZeroDive
         string peer="",ack=",0",command=".",response=".",status="";
         bool panel,fault,cleaning;
         public bool Quarantined(Pickupable p){return !cleaning && Imported(p);}
-        Vector2 scroll;float scanAt;
+        float scanAt;
         public SharedStation(DiveLink link,bool host,string slot,MonoBehaviour runner){
             if(host)link.GroundOut=GroundFrame;else link.GroundIn=ReadGround;
             this.link=link;driver=runner;slotName=slot;

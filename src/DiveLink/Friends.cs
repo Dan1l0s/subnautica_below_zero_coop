@@ -25,17 +25,17 @@ namespace BelowZeroDive
             foreach(var f in Directory.GetFiles(banDir,"*.id"))banned.Add(Path.GetFileNameWithoutExtension(f));
             link.Admitted=id=>!banned.Contains(id);
         }
-        public void Moderation(){
+        internal void Moderation(Action<string,Action> button){
             if(store==null)return;
             try{
                 if(link.Visible){
-                    if(GUILayout.Button("Кикнуть гостя"))RemoveGuest(false);
-                    if(GUILayout.Button("Забанить гостя"))RemoveGuest(true);
+                    button("Кикнуть гостя",()=>RemoveGuest(false));
+                    button("Забанить гостя",()=>RemoveGuest(true));
                 }
                 foreach(string id in banned.ToArray()){
-                    if(GUILayout.Button("Разбанить профиль "+id.Substring(0,8))){
+                    button("Разбанить профиль "+id.Substring(0,8),()=>{
                         File.Delete(Path.Combine(banDir,id+".id"));banned.Remove(id);
-                    }
+                    });
                 }
             }catch(IOException e){status=e.Message;}
         }
@@ -211,23 +211,17 @@ namespace BelowZeroDive
                 if(look!=null)GUI.Box(new Rect(Screen.width/2-110,Screen.height*.76f,220,26),look==link.PeerProfile?"E   Рюкзак напарника":"E   Открыть хранилище");
                 return;
             }
-            if(view==null || !Player.main || !Player.main.GetPDA().isOpen)return;
-            bool fabricator=view.boxes.Any(b=>b.id==focus && b.fabricator);
-            var legacy=view.items.Where(i=>i.owner==Bag(player)).ToArray();
-            var retry=store==null?escrow.Offers.Values.FirstOrDefault(o=>!o.Done && o.World==view.world && o.Box==focus):null;
-            if(!fabricator && legacy.Length==0 && retry==null)return;
-            GUILayout.BeginArea(new Rect(12,Screen.height*.3f,210,Screen.height*.5f));
-            extras=GUILayout.Toggle(extras,"Действия хранилища",GUI.skin.button);
-            if(extras){
-                scroll=GUILayout.BeginScrollView(scroll);
-                foreach(var item in legacy){
-                    if(command=="." && GUILayout.Button("Передать: "+Label(item.kind)))Request(focus,item.id,item.version,"put");
-                }
-                if(fabricator && command==".")DrawRecipes(focus);
-                if(retry!=null && command=="." && GUILayout.Button("Повторить перенос"))SendOffer(retry,focus);
-                GUILayout.EndScrollView();
-            }
-            GUILayout.EndArea();
+        }
+        internal void StorageOptions(Action<string,Action> add){
+            if(view==null || !Player.main || command!="." || lastStorageTarget==null)return;
+            var box=view.boxes.FirstOrDefault(b=>b.id==lastStorageTarget && Range(BoxPosition(b))<=25);
+            if(box==null)return;
+            string target=box.id;
+            foreach(var item in view.items.Where(i=>i.owner==Bag(player)))
+                add("Передать: "+Label(item.kind),()=>Request(target,item.id,item.version,"put"));
+            if(box.fabricator)DrawRecipes(target,add);
+            var retry=store==null?null:escrow.Offers.Values.FirstOrDefault(o=>!o.Done && o.World==view.world && o.Box==target);
+            if(retry!=null)add("Повторить перенос",()=>SendOffer(retry,target));
         }
     }
 }

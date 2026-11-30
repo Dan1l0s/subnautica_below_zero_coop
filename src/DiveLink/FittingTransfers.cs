@@ -38,6 +38,7 @@ namespace BelowZeroDive {
             RefreshDevices();
             foreach(var dead in desiredFittings.Keys.Where(eq=>!eq.owner).ToArray())desiredFittings.Remove(dead);
             foreach(var craft in list.Values){
+                SyncSockets(craft,station);
                 var eq=Loadout(craft.c);if(eq!=null)SyncFittings(craft,eq);
             }
         }
@@ -110,6 +111,7 @@ namespace BelowZeroDive {
         bool FittingCommand(string diver,string[] f,int version,Vector3 point){
             if(!GuestEscrow.Fitting(f[2]))return false;
             string owner=Box(f[2].Substring(1));
+            if(CellCommand(diver,f,version,point))return true;
             Equipment eq=null;string slot=null;
             bool reachable=Fleet.Active!=null && Fleet.Active.FindFitting(f[2],point,out eq,out slot);
             if(f[5].StartsWith("offer:",StringComparison.Ordinal)){

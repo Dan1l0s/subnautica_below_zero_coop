@@ -25,7 +25,7 @@ namespace BelowZeroDive
     {
         public static Fleet Active;
         readonly bool host;readonly DiveLink link;readonly MonoBehaviour runner;
-        sealed class Craft{public string id;public Component c;public TechType tech;public readonly Helm helm=new Helm(); public bool freeze,oldKinematic,spawned; public StorageContainer[] bins;public float thrustSeconds;}
+        sealed class Craft{public string id;public Component c;public TechType tech;public readonly Helm helm=new Helm(); public bool freeze,oldKinematic,spawned; public StorageContainer[] bins;public float thrustSeconds,usedCharge;}
         readonly Dictionary<string,Craft> list=new Dictionary<string,Craft>();
         readonly HashSet<string> spawning=new HashSet<string>();
         readonly System.Diagnostics.Stopwatch clock=System.Diagnostics.Stopwatch.StartNew();
@@ -34,7 +34,7 @@ namespace BelowZeroDive
         string remoteAck=",0",asked="",nonce="",answer=".",world;
         byte[] catalogBytes={45};
         Component waiting,riding;Action enter;float nextScan,nextCouplingCheck,deadline,lastGrant;bool approved,closed,entered;
-        float thrustSeconds;
+        float thrustSeconds,usedCharge;
         double Now {get{return clock.Elapsed.TotalSeconds;}}
         public Fleet(bool isHost,DiveLink l,MonoBehaviour r,string saveSlot){host=isHost;link=l;runner=r;slot=saveSlot;}
         static string F(float f){return f.ToString("R",CultureInfo.InvariantCulture);}
@@ -289,7 +289,7 @@ namespace BelowZeroDive
             }
         }
         void Reset(bool eject){
-            var old=riding;thrustSeconds=0;waiting=null;riding=null;asked="";nonce="";enter=null;entered=false;
+            var old=riding;thrustSeconds=0;usedCharge=0;waiting=null;riding=null;asked="";nonce="";enter=null;entered=false;
             if(old && eject && Occupied(old)){
                 var bike=old as Hoverbike;var truck=old as SeaTruckMotor;
                 if(bike)bike.ExitVehicle();
@@ -395,16 +395,24 @@ namespace BelowZeroDive
         RootMotion.FinalIK.FullBodyBipedIK pilotIK;
         internal void AlignPilot(bool rendering=false){
             var player=Player.main;
-            if(!player || !player.inSeatruckPilotingChair || player.GetMode()!=Player.Mode.LockedPiloting){
+            if(!player || (pilotSeat && !pilotSeat.IsPiloted()) || !player.inSeatruckPilotingChair || player.GetMode()!=Player.Mode.LockedPiloting){
                 if(mutedPilotBody || mutedPilotController)RestorePilotCollisions();
                 if(pilotSeat && !pilotSeat.IsPiloted() && activeCabAnimator){
                     var animation=pilotSeat.seatruckanimation;
                     if(animation && animation.currentAnimation==SeaTruckAnimation.Animation.EndPilot){
                         if(pilotEndedAt<0)pilotEndedAt=Time.realtimeSinceStartup;
-                        if(Time.realtimeSinceStartup-pilotEndedAt>6 && player && player.GetMode()==Player.Mode.Normal){
+                        if(Time.realtimeSinceStartup-pilotEndedAt>6 && player && player.IsAlive()){
                             var transition=(PlayerCinematicController)AccessTools.Method(typeof(SeaTruckAnimation),"GetController").Invoke(animation,new object[]{animation.currentAnimation});
                             if(transition && transition.cinematicModeActive)AccessTools.Method(typeof(PlayerCinematicController),"EndCinematicMode").Invoke(transition,new object[]{true});
                             if(animation.currentAnimation==SeaTruckAnimation.Animation.EndPilot)animation.OnPlayerCinematicModeEnd();
+                            if(!player.cinematicModeActive && (player.currentInterior as SeaTruckSegment)==pilotSeat.truckSegment){
+                                if(player.GetMode()==Player.Mode.LockedPiloting)player.ExitLockedMode(false,false,null);
+                                if(player.GetMode()==Player.Mode.Normal){
+                                    player.inSeatruckPilotingChair=false;
+                                    MainCameraControl.main.cinematicMode=false;
+                                    player.playerController.SetEnabled(true);
+                                }
+                            }
                         }
                     }else if(!pilotSeat.IsBusyAnimating())ReleaseCabAnimator();
                 }
@@ -457,7 +465,7 @@ namespace BelowZeroDive
         Quaternion turnStart,turnTarget;
         float motionAt,motionDuration;
         void ReceiveMotion(Craft craft,Vector3 position,Quaternion rotation){
-            if(!(craft.c is SeaTruckMotor)){MoveCraft(craft,position,rotation);return;}
+            if(!(craft.c is SeaTruckMotor) && !(craft.c is Exosuit)){MoveCraft(craft,position,rotation);return;}
             float now=Time.realtimeSinceStartup;
             motionDuration=movingCab==craft?Mathf.Clamp(now-motionAt,.04f,.18f):.1f;
             motionAt=now;movingCab=craft;
@@ -545,14 +553,14 @@ namespace BelowZeroDive
             if(host){
                 if(nextScan==0)return ".";
                 var pilot=list.Values.FirstOrDefault(v=>v.c && !IsModule(v.tech) && Occupied(v.c));
-                string motion=pilot==null?".":pilot.id+","+Pose(pilot.c.transform);
+                string motion=pilot==null?".":pilot.id+","+Pose(pilot.c.transform)+SuitAnimation(pilot.c);
                 return catalog.Serve(remoteAck,()=>catalogBytes)+"~"+answer+"~"+motion+"~"+dockReply+"~"+hullAck+"~"+chairAck;
             }
-            return catalog.Request+"~"+asked+"~"+nonce+"~"+(riding?Pose(riding.transform):".")+"~"+F(thrustSeconds)+"~"+dockRequest+"~"+hullRequest+"~"+ChairRequest+"~"+CabLightSetting(riding);
+            return catalog.Request+"~"+asked+"~"+nonce+"~"+(riding?Pose(riding.transform)+SuitAnimation(riding):".")+"~"+F(thrustSeconds)+"~"+dockRequest+"~"+hullRequest+"~"+ChairRequest+"~"+CabLightSetting(riding)+"~"+F(usedCharge);
         }
         public void In(string data){
             if(world==null||data==".")return;var f=data.Split('~');
-            if(host && f.Length>=4 && f.Length<=9){
+            if(host && f.Length>=4 && f.Length<=10){
                 if(f.Length>=8)AcceptChair(f[7]);
                 if(f.Length>=7)AcceptHullChange(f[6]);
                 if(f.Length>=6)DockCommand(f[5]);
@@ -566,7 +574,7 @@ namespace BelowZeroDive
                 var player=new Vector3(link.Remote.X,link.Remote.Y,link.Remote.Z);
                 bool renew=v.helm.Owns(link.PeerProfile,f[2],Now);
                 if((!renew&&(player-v.c.transform.position).sqrMagnitude>100)||Docked(v.c)||!v.helm.Claim(link.PeerProfile,f[2],Now,Occupied(v.c))){answer=f[2]+",no";return;}
-                if(!renew)v.thrustSeconds=0;
+                if(!renew){v.thrustSeconds=0;v.usedCharge=0;}
                 var motor=v.c as SeaTruckMotor;
                 float seconds;
                 if(motor && f.Length>=5 && float.TryParse(f[4],NumberStyles.Float,CultureInfo.InvariantCulture,out seconds) &&
@@ -578,9 +586,10 @@ namespace BelowZeroDive
                     }
                 }
                 Freeze(v,true);answer=f[2]+",ok";
-                if(renew && motor && f.Length==9)SetCabLights(motor,f[8]);
+                if(renew && f.Length>=10 && !motor)ApplyGuestDrain(v,f[9]);
+                if(renew && motor && f.Length>=9)SetCabLights(motor,f[8]);
                 if(renew && f[3]!="."){
-                    Vector3 pos;Quaternion rot;if(ReadPose(f[3],out pos,out rot)&&(player-pos).sqrMagnitude<225&&(pos-v.c.transform.position).sqrMagnitude<900)ReceiveMotion(v,pos,rot);
+                    Vector3 pos;Quaternion rot;var pose=f[3].Split('!');if(ReadPose(pose[0],out pos,out rot)&&(player-pos).sqrMagnitude<225&&(pos-v.c.transform.position).sqrMagnitude<900){ReceiveMotion(v,pos,rot);ReadSuitAnimation(v,pose);}
                 }
             }else if(!host && f.Length>=2 && f.Length<=6){
                 if(f.Length==6)ConfirmChair(f[5]);
@@ -589,8 +598,9 @@ namespace BelowZeroDive
                 hostPilot="";
                 if(f.Length>=3){
                     var motion=f[2].Split(',');Craft cab;Vector3 pos;Quaternion rot;
-                    if(motion.Length==2 && list.TryGetValue(motion[0],out cab) && cab.c && cab.c!=riding && ReadPose(motion[1],out pos,out rot)){
-                        hostPilot=cab.id;ReceiveMotion(cab,pos,rot);
+                    var pose=motion.Length==2?motion[1].Split('!'):new string[0];
+                    if(motion.Length==2 && list.TryGetValue(motion[0],out cab) && cab.c && cab.c!=riding && ReadPose(pose[0],out pos,out rot)){
+                        hostPilot=cab.id;ReceiveMotion(cab,pos,rot);ReadSuitAnimation(cab,pose);
                     }
                 }
                 catalog.Receive(f[0],ApplyCatalog);

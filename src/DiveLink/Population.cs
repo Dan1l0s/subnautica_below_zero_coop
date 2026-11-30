@@ -30,13 +30,14 @@ namespace BelowZeroDive
                 Math.Abs((long)x)>100000 || Math.Abs((long)y)>100000 || Math.Abs((long)z)>100000)return false;
             result=new Vector3(x,y,z)*.1f;return true;
         }
-        IEnumerable<KeyValuePair<string,GameObject>> Natural(){
-            foreach(var tag in UnityEngine.Object.FindObjectsOfType<TechTag>()){
-                var entry=PDAScanner.GetEntryData(tag.type);
-                if(entry==null || !entry.isFragment || !entry.destroyAfterScan || !tag.GetComponent<PrefabIdentifier>() ||
+        IEnumerable<KeyValuePair<string,GameObject>> Natural(Vector3 center){
+            foreach(var tag in UnityEngine.Object.FindObjectsOfType<PrefabIdentifier>()){
+                if((tag.transform.position-center).sqrMagnitude>=PopulationRadius*PopulationRadius)continue;
+                var type=CraftData.GetTechType(tag.gameObject);var entry=PDAScanner.GetEntryData(type);
+                if(entry==null || !entry.isFragment || entry.totalFragments<2 ||
                     tag.GetComponentInParent<Player>() || tag.GetComponentInParent<SubRoot>())continue;
-                string key=tag.type+":"+Coordinates(tag.transform.position);
-                if(Expedition.Active!=null && Expedition.Active.ScannedFragment(tag.type,tag.transform.position)){
+                string key=type+":"+Coordinates(tag.transform.position);
+                if(Expedition.Active!=null && Expedition.Active.ScannedFragment(type,tag.transform.position)){
                     tag.gameObject.SetActive(false);continue;
                 }
                 yield return new KeyValuePair<string,GameObject>(key,tag.gameObject);
@@ -54,7 +55,7 @@ namespace BelowZeroDive
         static bool FragmentPoint(string key,out TechType type,out Vector3 point){
             point=Vector3.zero;var parts=key.Split(':');
             if(!Enum.TryParse(parts[0],out type) || type.ToString()!=parts[0] || !ParseCoordinates(parts,1,out point))return false;
-            var entry=PDAScanner.GetEntryData(type);return entry!=null && entry.isFragment && entry.destroyAfterScan;
+            var entry=PDAScanner.GetEntryData(type);return entry!=null && entry.isFragment && entry.totalFragments>=2;
         }
         bool UsedFragment(string key){
             TechType type;Vector3 point;
@@ -82,14 +83,14 @@ namespace BelowZeroDive
             if(ledger!=null){
                 Vector3 center=new Vector3(Mathf.Round(link.Remote.X/12)*12,Mathf.Round(link.Remote.Y/12)*12,Mathf.Round(link.Remote.Z/12)*12);
                 if(!link.Visible || (Player.main.transform.position-center).sqrMagnitude>64*64){populationBytes=new byte[]{46};return;}
-                var records=Natural().Where(p=>p.Value.activeInHierarchy && (p.Value.transform.position-center).sqrMagnitude<PopulationRadius*PopulationRadius)
+                var records=Natural(center).Where(p=>p.Value.activeInHierarchy && (p.Value.transform.position-center).sqrMagnitude<PopulationRadius*PopulationRadius)
                     .OrderBy(p=>p.Key,StringComparer.Ordinal).Select(p=>p.Key+","+Coordinates(p.Value.transform.eulerAngles));
                 populationBytes=Encoding.ASCII.GetBytes(string.Join("|",new[]{Coordinates(center)}.Concat(records).ToArray()));
                 return;
             }
             if(!hasPopulation || !link.Visible || (Player.main.transform.position-populationCenter).sqrMagnitude>80*80)return;
             var existing=new HashSet<string>();
-            foreach(var pair in Natural()){
+            foreach(var pair in Natural(populationCenter)){
                 var obj=pair.Value;
                 if((obj.transform.position-populationCenter).sqrMagnitude>=PopulationRadius*PopulationRadius)continue;
                 if(wantedPopulation.ContainsKey(pair.Key)){existing.Add(pair.Key);continue;}

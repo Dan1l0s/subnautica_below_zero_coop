@@ -87,14 +87,14 @@ namespace BelowZeroDive
             }finally{if(File.Exists(tmp))File.Delete(tmp);}
         }
         internal static bool DropOwner(string value){return value!=null && value.Length==33 && value[0]=='D' && Identifier(value.Substring(1));}
-        static bool Owner(string owner){return owner.Length==33 && (owner[0]=='B'||owner[0]=='P'||owner[0]=='N'||owner[0]=='D') && Identifier(owner.Substring(1));}
+        static bool Owner(string owner){return owner.Length==33 && (owner[0]=='B'||owner[0]=='P'||owner[0]=='N'||owner[0]=='D'||owner[0]=='V') && Identifier(owner.Substring(1));}
         bool CanApply(string id,string kind,string from,string to,int v){
             if(!Identifier(id)||!Mineral(kind)||!Owner(to)||v<0||v==int.MaxValue)return false;
             CargoItem item=Find(id);
             if(from==to){
-                if(item==null || item.Owner!=from || from[0]!='B' || item.Version!=v || !ItemData.Battery(ItemData.Type(kind)))return false;
+                if(item==null || item.Owner!=from || (from[0]!='B' && from[0]!='V') || item.Version!=v || !ItemData.Battery(ItemData.Type(kind)))return false;
                 var old=item.Kind.Split('!');var next=kind.Split('!');
-                return old.Length==2 && next.Length==2 && old[0]==next[0] && ItemData.Amount(next[1])>ItemData.Amount(old[1]);
+                return old.Length==2 && next.Length==2 && old[0]==next[0] && (from[0]=='V'?ItemData.Amount(next[1])!=ItemData.Amount(old[1]):ItemData.Amount(next[1])>ItemData.Amount(old[1]));
             }
             if(item==null)return from=="-" && v==0;
             return from[0]!='N' && from[0]!='C' && item.Owner==from && item.Kind==kind && item.Version==v;

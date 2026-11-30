@@ -149,7 +149,7 @@ if($Chair){$env:DIVELINK_QA_CHAIR="1"}
         if($role -eq 'guest'){
             $startLimit=[DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
             while(!(Test-Path (Join-Path $test $(if($LateTower){"host-tower-verified"}elseif($Landing -or $Sanctuary -or $Soak){"host-menu"}else{"host-ready"})))){
-                if($jobs[0].proc.HasExited -or [DateTime]::UtcNow -ge $startLimit){throw "Host failed to load: $test"}
+                if((Test-Path (Join-Path $test "host-failed")) -or $jobs[0].proc.HasExited -or [DateTime]::UtcNow -ge $startLimit){throw "Host failed to load: $test"}
                 Set-TestWindow $jobs[0]
                 Start-Sleep -Milliseconds 500
             }

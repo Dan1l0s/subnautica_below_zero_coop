@@ -144,6 +144,7 @@ public partial class PairQA {
         SeaTruckMotor cab=null;if(role=="host")yield return CreateTrain(t=>cab=t);
         while(!cab){cab=FindObjectsOfType<SeaTruckMotor>().FirstOrDefault(m=>m.truckSegment && m.truckSegment.isMainCab);yield return null;}
         while(Train(cab).Count!=3)yield return null;
+        yield return VehicleCellTrip(cab);
         var room=Train(cab)[2];
         Bench bench=null;while(!bench){bench=room.GetComponentInChildren<Bench>();yield return null;}
         Signal(role+"-seat-present");

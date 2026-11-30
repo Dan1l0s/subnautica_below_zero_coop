@@ -400,7 +400,7 @@ public partial class PairQA {
                 .OrderBy(r=>Vector3.Distance(site,r.transform.position)).FirstOrDefault();
             if(!natural)throw new Exception("No native outcrop near spawn");
             string naturalKey=(string)rockKey.Invoke(null,new object[]{natural});
-            File.WriteAllText(Path.Combine(signals,"native-rock"),naturalKey);
+            File.WriteAllText(Path.Combine(signals,"native-rock.tmp"),naturalKey);File.Move(Path.Combine(signals,"native-rock.tmp"),Path.Combine(signals,"native-rock"));
             Player.main.SetPosition(natural.transform.position+Vector3.up);
             MainCameraControl.main.LookAt(natural.transform.position);
             yield return new WaitForSecondsRealtime(1);

@@ -36,7 +36,7 @@ namespace BelowZeroDive
         void LateUpdate(){if(Wildlife.Active!=null)Wildlife.Active.Animate();if(body!=null)body.Tick();if(Fleet.Active!=null)Fleet.Active.FollowFloor();}
         void Update()
         {
-            TickLan();
+            TickLan();TickOptions();
             ReportVault();
             bool inWorld = Player.main != null;
             if (!inWorld && wasInWorld) { StopLink(); launch=null;menu = false; }
@@ -53,9 +53,8 @@ namespace BelowZeroDive
             if(inWorld && Expedition.Active!=null)Expedition.Active.Tick();
             if(inWorld && SharedStation.Active!=null){SharedStation.Active.Update();if(Construction.Active!=null)Construction.Active.Tick(SharedStation.Active.WorldId);if(Fleet.Active!=null)Fleet.Active.Update(SharedStation.Active.WorldId);}
             if(link!=null && link.Denied!=null){error=link.Denied;StopLink();menu=true;}
-            if(inWorld && IngameMenu.main && Input.GetKeyDown(KeyCode.F6)){
-                if(IngameMenu.main.selected)IngameMenu.main.Close();
-                else if(IngameMenu.main.canBeOpen)IngameMenu.main.Open();
+            if(inWorld && IngameMenu.main && (Input.GetKeyDown(KeyCode.F6) || menu)){
+                OpenSessionOptions();
                 menu=false;
             }
             if (!inWorld || link == null) return;
@@ -68,10 +67,10 @@ namespace BelowZeroDive
         }
 
         void StopLink() {CloseLan();UnwatchBag();lastArrival=null;nextArrival=0;if(guestBackup!=null){StopCoroutine(guestBackup);guestBackup=null;}if(vault!=null){vault.Dispose();vault=null;}vaultNotice="";if(body!=null){body.Dispose();body=null;}if(Wildlife.Active!=null)Wildlife.Active.Clear();Wildlife.Active=null;Expedition.Active=null;if(Construction.Active!=null){Construction.Active.Dispose();Construction.Active=null;}if(Fleet.Active!=null){Fleet.Active.Dispose();Fleet.Active=null;} if(SharedStation.Active!=null){SharedStation.Active.Dispose();SharedStation.Active=null;} if(Harvest.Active!=null)Harvest.Active.ClearPopulation();Harvest.Active=null; if (link != null) link.Dispose(); link = null; }
-        void OnDestroy() { Camera.onPreCull-=AlignCabinView;StopLink();DisposeMenuStyles(); }
+        void OnDestroy() { Camera.onPreCull-=AlignCabinView;StopLink(); }
         void OnGUI()
         {
-            if(!Player.main || MenuReady(uGUI_MainMenu.main)){DrawLan();return;}
+            if(!Player.main || MenuReady(uGUI_MainMenu.main))return;
             if (Player.main.cinematicModeActive || (uGUI.main && uGUI.main.intro && uGUI.main.intro.showing)) return;
             if (link != null && link.Visible && link.RemoteAlive && Camera.main != null)
             {
@@ -84,50 +83,6 @@ namespace BelowZeroDive
             }
             if(Expedition.Active!=null)Expedition.Active.ScenePrompt();
             if(SharedStation.Active!=null)SharedStation.Active.Draw();
-            bool paused=IngameMenu.main!=null && IngameMenu.main.selected;
-            if(!menu && !paused)return;
-            if(!paused && menu && IngameMenu.main && IngameMenu.main.canBeOpen){IngameMenu.main.Open();menu=false;}
-            GUILayout.BeginArea(sessionPanel, GUI.skin.box);
-            GUILayout.Label("Dive Link 0.23.9");
-            if (link == null)
-            {
-                if (GUILayout.Button("Создать сессию")) StartLink(true);
-                GUILayout.Label("IPv4 хоста"); address = GUILayout.TextField(address, 48);
-                GUILayout.Label("Код от хоста"); code = GUILayout.TextField(code, 16);
-                if (GUILayout.Button("Подключиться")) StartLink(false);
-            }
-            else
-            {
-                if(Harvest.Active!=null)GUILayout.Label(Harvest.Active.Status);
-                GUILayout.Label(link.Visible ? "Напарник на связи" : "Ожидание напарника...");
-                if (hosting)
-                {
-                    SharedStation.Active.Moderation();
-                    GUILayout.Label("Код: " + link.Code);
-                    if(GUILayout.Button(Time.realtimeSinceStartup<copiedUntil?"Код скопирован":"Скопировать код")){
-                        GUIUtility.systemCopyBuffer=link.Code;copiedUntil=Time.realtimeSinceStartup+2;
-                    }
-                    GUILayout.Label("IPv4: " + localAddresses);
-                }
-                if (GUILayout.Button("Отключиться")) StopLink();
-            }
-            if(vaultNotice.Length>0)GUILayout.Label(vaultNotice);
-            if (error.Length > 0) GUILayout.Label(error);
-            GUILayout.EndArea();
-        }
-
-        float copiedUntil;
-        static readonly Rect sessionPanel=new Rect(15,60,380,295);
-        // IMGUI receives these clicks separately. Keep the game's UI module from
-        // treating the same mouse press as a click outside the pause menu.
-        [HarmonyLib.HarmonyPatch(typeof(FPSInputModule),"Process")]
-        static class SessionPanelInput{
-            static bool Prefix(){
-                if(!IngameMenu.main || !IngameMenu.main.selected || !Player.main)return true;
-                var p=Input.mousePosition;
-                return !sessionPanel.Contains(new Vector2(p.x,Screen.height-p.y)) ||
-                    !(Input.GetMouseButton(0) || Input.GetMouseButtonUp(0));
-            }
         }
 
         static string StorageSlot(){

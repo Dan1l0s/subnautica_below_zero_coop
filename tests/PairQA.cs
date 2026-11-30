@@ -122,7 +122,11 @@ public partial class PairQA:BaseUnityPlugin
             var plugin=FindObjectOfType<DivePlugin>();if(!plugin)throw new Exception("Missing plugin");
             AccessTools.Field(typeof(DivePlugin),"launch").SetValue(plugin,null);
             var menuButton=uGUI_MainMenu.main.primaryOptions.GetComponentsInChildren<UnityEngine.UI.Button>().FirstOrDefault(b=>b.name=="DiveLinkMultiplayer");
-            if(!menuButton)throw new Exception("Native multiplayer button missing");
+            if(!menuButton){
+                File.WriteAllLines(Path.Combine(signals,"main-menu-controls"),uGUI_MainMenu.main.primaryOptions.GetComponentsInChildren<Transform>(true)
+                    .Select(t=>t.name+" parent="+t.parent.name+" components="+string.Join(",",t.GetComponents<Component>().Where(c=>c).Select(c=>c.GetType().Name).ToArray())).ToArray());
+                yield return AwaitLoot(()=>menuButton=uGUI_MainMenu.main.primaryOptions.GetComponentsInChildren<UnityEngine.UI.Button>().FirstOrDefault(b=>b.name=="DiveLinkMultiplayer"),"native multiplayer button",5);
+            }
             menuButton.onClick.Invoke();
             bool openLan=phase=="reload" || Environment.GetEnvironmentVariable("DIVELINK_QA_OPEN")=="1";
             if(role=="host"){
@@ -186,12 +190,35 @@ public partial class PairQA:BaseUnityPlugin
             var session=(DiveLink)AccessTools.Field(typeof(Fleet),"link").GetValue(Fleet.Active);
             if(role=="host" && phase=="reload")Signal("host-lan-restored-world");
             yield return AwaitLoot(()=>session.Visible,"host and guest connected from menu",75);
+            if(role=="host"){
+                var plugin=FindObjectOfType<DivePlugin>();
+                var toggle=AccessTools.Method(typeof(DivePlugin),"OpenSessionOptions");
+                toggle.Invoke(plugin,null);
+                UnityEngine.UI.Button copy=null;
+                yield return AwaitLoot(()=>copy=IngameMenu.main.GetComponentsInChildren<UnityEngine.UI.Button>().FirstOrDefault(b=>{
+                    var label=b.GetComponentInChildren<TMPro.TMP_Text>();
+                    return label && label.text.Contains("Скопировать код");
+                }),"native session tab copy button",8);
+                copy.onClick.Invoke();
+                if(!IngameMenu.main.selected || GUIUtility.systemCopyBuffer!=session.Code)throw new Exception("Session menu lost focus or copied the wrong invite");
+                toggle.Invoke(plugin,null);
+                yield return AwaitLoot(()=>!IngameMenu.main.selected,"closed native session tab");
+                Signal("host-session-menu-copy");
+            }
             if(role=="host")File.WriteAllText(Path.Combine(signals,"host-lan-mode"),GameModeManager.GetCurrentPresetId().ToString());
             yield return AwaitLoot(()=>Has("host-lan-mode"),"host game mode");
             if(GameModeManager.GetCurrentPresetId().ToString()!=File.ReadAllText(Path.Combine(signals,"host-lan-mode")))throw new Exception("different LAN guest mode");
             const string receipt="DiveLink.QA.LanGuestMarker";
             if(phase=="reload"){
                 if(role=="guest" && (SaveLoadManager.main.GetCurrentSlot()!="slot0001" || !Story.StoryGoalManager.main.completedGoals.Contains(receipt)))throw new Exception("LAN join loaded different guest progress");
+                Signal(role+"-verified-lan-reload");
+                yield return AwaitLoot(()=>Has("guest-verified-lan-reload") && Has("host-verified-lan-reload"),"both players loaded the world");
+                yield return (IEnumerator)AccessTools.Method(typeof(IngameMenu),"QuitToMainMenuAsync").Invoke(IngameMenu.main,null);
+                UnityEngine.UI.Button again=null;
+                yield return AwaitLoot(()=>uGUI_MainMenu.main && uGUI_MainMenu.main.primaryOptions &&
+                    (again=uGUI_MainMenu.main.primaryOptions.GetComponentsInChildren<UnityEngine.UI.Button>().FirstOrDefault(b=>b.name=="DiveLinkMultiplayer")),"multiplayer after leaving world",90);
+                again.onClick.Invoke();
+                yield return AwaitLoot(()=>FindObjectsOfType<uGUI_OptionsPanel>().Any(p=>p.isActiveAndEnabled),"multiplayer options after leaving world");
                 Signal(role+"-lan-restored");yield break;
             }
             if(role=="guest")Story.StoryGoalManager.main.completedGoals.Add(receipt);
@@ -295,6 +322,7 @@ public partial class PairQA:BaseUnityPlugin
             hull.TakeDamage(50,craft.transform.position,DamageType.Normal,null);
             if(hull.health>=hull.maxHealth)throw new Exception("Survival damage did not affect suit");
             File.WriteAllText(Path.Combine(signals,"initial-hull"),hull.health.ToString("R",System.Globalization.CultureInfo.InvariantCulture));
+                    File.Move(Path.Combine(signals,"guest-collision-hp.tmp"),Path.Combine(signals,"guest-collision-hp"));
             while(!Has("guest-welded"))yield return null;
         }else{
             while(!Has("initial-hull"))yield return null;
@@ -319,6 +347,7 @@ public partial class PairQA:BaseUnityPlugin
             for(int i=0;i<2;i++){target.SetValue(welder,hull);weld.Invoke(welder,null);}
             if(hull.health<=initial)throw new Exception("Welder did not repair damaged Exosuit");
             File.WriteAllText(Path.Combine(signals,"weld-amount"),hull.health.ToString("R",System.Globalization.CultureInfo.InvariantCulture));
+                    File.Move(Path.Combine(signals,"guest-collision-hp.tmp"),Path.Combine(signals,"guest-collision-hp"));
             Signal("guest-welded");
         }
         float expected=float.Parse(File.ReadAllText(Path.Combine(signals,"weld-amount")),System.Globalization.CultureInfo.InvariantCulture);
@@ -390,6 +419,7 @@ public partial class PairQA:BaseUnityPlugin
             var cam=MainCamera.camera.transform;
             float initial=ore.health.Sum(),cooldown=0;
             ((IExosuitArm)arm).OnUseDown(out cooldown);
+            yield return AwaitLoot(()=>Has("peer-saw-drill-spin"),"remote drill animation",12);
             float until=Time.realtimeSinceStartup+(remoteDrill?60:12);
             while((lastFragment?ore.health.Any(v=>v>0):ore.health.All(v=>v>0)) && Time.realtimeSinceStartup<until){
                 var piece=ore.GetComponentsInChildren<Collider>().First(c=>c.enabled && !c.isTrigger);
@@ -405,6 +435,10 @@ public partial class PairQA:BaseUnityPlugin
             yield return new WaitForSecondsRealtime(1.5f);
             File.WriteAllText(Path.Combine(signals,"ore-damage"),initial+" -> "+ore.health.Sum());
             File.WriteAllText(Path.Combine(signals,"ore-state"),string.Join(",",ore.health.Select(v=>v.ToString()).ToArray()));
+        }
+        if(!pilot){
+            yield return AwaitLoot(()=>suit.GetComponentsInChildren<ExosuitDrillArm>().Any(a=>a.animator && a.animator.GetBool("use_tool")),"observer drill spin",75);
+            Signal("peer-saw-drill-spin");
         }
         yield return AwaitLoot(()=>Has("ore-state") && ore.health.Any(v=>v==0) && File.ReadAllText(Path.Combine(signals,"ore-state"))==string.Join(",",ore.health.Select(v=>v.ToString()).ToArray()),"same broken mesh on "+role,45);
         var meshes=(MeshRenderer[])AccessTools.Field(typeof(Drillable),"renderers").GetValue(ore);
@@ -531,6 +565,37 @@ public partial class PairQA:BaseUnityPlugin
         }
         Signal(role+"-drill-reloaded");
     }
+    IEnumerator VehicleCellTrip(Component craft){
+        var mix=craft.GetComponentsInChildren<EnergyMixin>(true).First(m=>m.compatibleBatteries.Contains(TechType.PowerCell));
+        var select=AccessTools.Method(typeof(EnergyMixin),"Select");
+        if(role=="host"){
+            if(!mix.GetBatteryGameObject())yield return mix.SetBatteryAsync(TechType.PowerCell,.5f,new TaskResult<InventoryItem>());
+            mix.GetBatteryGameObject().GetComponent<Battery>().charge=73;
+        }
+        yield return AwaitLoot(()=>mix.GetBatteryGameObject() && Mathf.Abs(mix.charge-73)<1,"shared installed 73-unit power cell",25);
+        Player.main.SetPosition(mix.transform.position+Vector3.up);
+        yield return new WaitForSecondsRealtime(.4f);
+        if(role=="guest"){
+            int before=Inventory.main.container.GetCount(TechType.PowerCell);
+            select.Invoke(mix,new object[]{null});
+            yield return AwaitLoot(()=>!mix.GetBatteryGameObject() && Inventory.main.container.GetCount(TechType.PowerCell)==before+1,"guest removed shared cell",25);
+            Signal("guest-cell-out");while(!Has("host-cell-empty"))yield return null;
+            var cell=Inventory.main.container.GetItems(TechType.PowerCell).First(i=>Mathf.Abs(i.item.GetComponent<Battery>().charge-73)<1);
+            Player.main.SetPosition(mix.transform.position+Vector3.up);
+            select.Invoke(mix,new object[]{cell});
+            yield return AwaitLoot(()=>mix.GetBatteryGameObject() && Inventory.main.container.GetCount(TechType.PowerCell)==before,"guest installed shared cell",25);
+        }else{
+            while(!Has("guest-cell-out"))yield return null;
+            yield return AwaitLoot(()=>!mix.GetBatteryGameObject(),"host sees empty socket");
+            Signal("host-cell-empty");
+        }
+        yield return AwaitLoot(()=>mix.GetBatteryGameObject() && Mathf.Abs(mix.charge-73)<1,"restored charge on both clients",25);
+        Signal(role+"-cell-swap");
+        yield return AwaitLoot(()=>Has("guest-cell-swap") && Has("host-cell-swap"),"both confirmed restored socket");
+        if(role=="host")mix.ModifyCharge(-5);
+        yield return AwaitLoot(()=>Mathf.Abs(mix.charge-68)<1,"shared five-unit vehicle drain",15);
+        Signal(role+"-cell-drain");
+    }
     IEnumerator OtherVehicles(){
         yield return EquipDiveTank();
         foreach(var tech in new[]{TechType.Exosuit,TechType.Hoverbike}){
@@ -554,7 +619,7 @@ public partial class PairQA:BaseUnityPlugin
             if(tech==TechType.Exosuit && Environment.GetEnvironmentVariable("DIVELINK_QA_DRILL_SLOT")=="1"){
                 yield return CheckSharedDrillArm((Exosuit)craft);yield break;
             }
-            if(tech==TechType.Exosuit)yield return WeldSuit(craft);
+            if(tech==TechType.Exosuit){yield return VehicleCellTrip(craft);yield return WeldSuit(craft);}
             Player.main.ExitCurrentInterior();
             // Empty Snowfoxes rise rapidly underwater. Approach the current seat, as the normal hand interaction requires.
             float approach=Time.realtimeSinceStartup+.75f;
@@ -570,12 +635,20 @@ public partial class PairQA:BaseUnityPlugin
                 }
                 Check(PilotsOther(craft),tag+"-pilot");
                 if(tech==TechType.Exosuit){
+                    var movingSuit=(Exosuit)craft;
+                    float movingUntil=Time.realtimeSinceStartup+8;
+                    while(!Has("host-suit-walk") && Time.realtimeSinceStartup<movingUntil){
+                        movingSuit.GetComponent<Rigidbody>().velocity=movingSuit.transform.forward*2;
+                        yield return new WaitForFixedUpdate();
+                    }
+                    if(!Has("host-suit-walk"))throw new Exception("Observer did not see moving Prawn animator");
                     var hull=craft.GetComponent<LiveMixin>();float hp=hull.health;
                     hull.TakeDamage(8,craft.transform.position,DamageType.Collide,null);
                     float until=Time.realtimeSinceStartup+10;
                     while(hull.health>=hp && Time.realtimeSinceStartup<until)yield return null;
                     if(hull.health>=hp)throw new Exception("Remote pilot collision not applied");
-                    File.WriteAllText(Path.Combine(signals,"guest-collision-hp"),hull.health.ToString("R",System.Globalization.CultureInfo.InvariantCulture));
+                    File.WriteAllText(Path.Combine(signals,"guest-collision-hp.tmp"),hull.health.ToString("R",System.Globalization.CultureInfo.InvariantCulture));
+                    File.Move(Path.Combine(signals,"guest-collision-hp.tmp"),Path.Combine(signals,"guest-collision-hp"));
                 }
                 while(!Has("host-"+tag+"-excluded"))yield return null;
                 LeaveOther(craft);yield return new WaitForSecondsRealtime(1);
@@ -587,6 +660,9 @@ public partial class PairQA:BaseUnityPlugin
                     yield return new WaitForSecondsRealtime(.3f);
                 }
                 if(tech==TechType.Exosuit){
+                    var movingSuit=(Exosuit)craft;
+                    yield return AwaitLoot(()=>!movingSuit.GetPilotingMode() && movingSuit.mainAnimator.GetFloat("move_speed_z")>.5f,"observer Prawn locomotion",12);
+                    Signal("host-suit-walk");
                     while(!Has("guest-collision-hp"))yield return null;
                     var hp=float.Parse(File.ReadAllText(Path.Combine(signals,"guest-collision-hp")),System.Globalization.CultureInfo.InvariantCulture);
                     if(Math.Abs(craft.GetComponent<LiveMixin>().health-hp)>.05f)throw new Exception("Hull disagreement after guest collision");

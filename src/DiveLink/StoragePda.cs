@@ -10,7 +10,8 @@ namespace BelowZeroDive {
         ItemsContainer pdaStorage;
         readonly Dictionary<string,InventoryItem> icons=new Dictionary<string,InventoryItem>();
         float nextIcons;
-        bool extras,editingIcons;
+        bool editingIcons;
+        string lastStorageTarget;
 
         void Open(string target){OpenStorageGrid(target,null);}
         void OpenStorageGrid(string target,ItemsContainer original){
@@ -28,7 +29,7 @@ namespace BelowZeroDive {
             iconRoot.SetActive(false);
             pdaStorage=new ItemsContainer(width,height,iconRoot.transform,target==link.PeerProfile?"Рюкзак напарника":"Общее хранилище",null);
             pdaStorage.isAllowedToRemove=(item,verbose)=>editingIcons;
-            focus=target;panel=true;extras=false;nextIcons=0;consumedFrame=Time.frameCount;
+            lastStorageTarget=focus=target;panel=true;nextIcons=0;consumedFrame=Time.frameCount;
             try{
                 RefreshStorage();
                 Inventory.main.SetUsedStorage(pdaStorage,false);
@@ -39,7 +40,7 @@ namespace BelowZeroDive {
         void OnStorageClosed(PDA pda){EndStorage();}
         void EndStorage(){
             if(!panel)return;
-            panel=false;focus=null;look=null;extras=false;consumedFrame=Time.frameCount;
+            panel=false;focus=null;look=null;consumedFrame=Time.frameCount;
             if(Inventory.main && Inventory.main.IsUsingStorage(pdaStorage))Inventory.main.ClearUsedStorage();
             StopDraggingStorageItem(null);
             icons.Clear();pdaStorage=null;

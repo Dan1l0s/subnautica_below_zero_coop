@@ -33,16 +33,16 @@ namespace BelowZeroDive
             }
             return inputs.Count==0?null:string.Join(":",inputs.ToArray());
         }
-        void DrawRecipes(string box){
+        void DrawRecipes(string box,Action<string,Action> add){
             if(!view.boxes.Any(b=>b.id==box && b.fabricator))return;
             foreach(var recipe in Recipes()){
                 if(!KnownTech.Contains(recipe))continue;
                 var inputs=Ingredients(recipe,view.items.Where(i=>i.owner==Box(box)));
                 if(inputs==null)continue;
-                if(GUILayout.Button("Изготовить из содержимого: "+Language.main.Get(recipe))){
+                add("Изготовить из содержимого: "+Language.main.Get(recipe),()=>{
                     string order=CargoStore.Id(view.world+"|"+box+"|"+recipe+"|"+inputs);
                     Request(box,order,0,"craft:"+recipe+":"+inputs);
-                }
+                });
             }
         }
         static bool CanUseFabricator(Base habitat,StorageContainer bin){

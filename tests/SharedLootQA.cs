@@ -327,11 +327,19 @@ public partial class PairQA {
         Player.main.SetPosition(center+Vector3.back*2);
         Signal(role+"-test-fish");
         while(!Has("host-test-fish") || !Has("guest-test-fish"))yield return null;
-        float start=Time.realtimeSinceStartup;float lastAngle=0,reverse=0,longest=0,lastProgress=start+3,maxStep=0,travel=0;
-        Vector3 previous=fish.transform.position;
         var wildlife=AccessTools.TypeByName("BelowZeroDive.Wildlife");
         var wildlifeInstance=AccessTools.Field(wildlife,"Active").GetValue(null);
         var matches=(Dictionary<string,Creature>)AccessTools.Field(wildlife,"encounters").GetValue(wildlifeInstance);
+        if(role=="guest"){
+            Creature peer=null;
+            yield return AwaitLoot(()=>matches.TryGetValue("353f1dbd-60ab-4d12-b555-65d553daef60",out peer) && peer && peer.isActiveAndEnabled &&
+                peer.GetComponentsInChildren<Renderer>().Any(r=>r.enabled && !r.forceRenderingOff),"visible fish bound to host encounter",20);
+            fish=peer.gameObject;
+            Signal("guest-observed-host-fish");
+        }
+        yield return AwaitLoot(()=>Has("guest-observed-host-fish"),"both tracking the same swimming fish");
+        float start=Time.realtimeSinceStartup;float lastAngle=0,reverse=0,longest=0,lastProgress=start+3,maxStep=0,travel=0;
+        Vector3 previous=fish.transform.position;
         var observed=FindObjectsOfType<Creature>().Where(c=>c && c.gameObject!=fish && Vector3.Distance(c.transform.position,center)<35 && c.GetComponent<PrefabIdentifier>()).ToArray();
         var trace=new List<string>();float nextSample=start+3;
         var body=fish.GetComponent<Rigidbody>();

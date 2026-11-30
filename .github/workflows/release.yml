@@ -42,3 +42,15 @@ jobs:
             --argjson size "$(stat -c %s "$file")" \
             '{tag_name:$tag,draft:false,prerelease:false,assets:[{name:$name,digest:$digest,size:$size,browser_download_url:$url}]}' > update.json
           gh release create "$GITHUB_REF_NAME" "$file" update.json --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "Dive Link ${GITHUB_REF_NAME#v}"
+
+      - name: Keep the latest three published releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --slurp > releases.json
+          jq -r 'add | map(select(.draft == false)) | sort_by(.published_at, .id) | reverse | .[3:][] | .tag_name' releases.json > expired-tags.txt
+          while IFS= read -r tag; do
+            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
+          done < expired-tags.txt
