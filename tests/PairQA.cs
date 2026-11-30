@@ -674,6 +674,7 @@ public partial class PairQA:BaseUnityPlugin
                     var legs=movingSuit.GetComponentsInChildren<SkinnedMeshRenderer>().SelectMany(mesh=>mesh.bones)
                         .Where(b=>b && System.Text.RegularExpressions.Regex.IsMatch(b.name,"leg|foot|ankle|thigh|shin|calf|knee",System.Text.RegularExpressions.RegexOptions.IgnoreCase)).Distinct().ToArray();
                     if(legs.Length==0)throw new Exception("Prawn legs missing on observer: "+string.Join(",",movingSuit.GetComponentsInChildren<SkinnedMeshRenderer>().SelectMany(mesh=>mesh.bones).Where(b=>b).Select(b=>b.name).Distinct().Take(60).ToArray()));
+                    Player.main.SetPosition(movingSuit.transform.position+movingSuit.transform.right*5);
                     var initial=legs.Select(b=>b.localRotation).ToArray();
                     float end=Time.realtimeSinceStartup+4,maxAngle=0;
                     while(Time.realtimeSinceStartup<end && maxAngle<4){
@@ -681,7 +682,7 @@ public partial class PairQA:BaseUnityPlugin
                         for(int j=0;j<legs.Length;j++)maxAngle=Mathf.Max(maxAngle,Quaternion.Angle(initial[j],legs[j].localRotation));
                         yield return null;
                     }
-                    if(maxAngle<4)throw new Exception("Remote suit leg bones stayed still: "+maxAngle);
+                    if(maxAngle<4)throw new Exception("Remote suit leg bones stayed still: "+maxAngle+" ground="+movingSuit.mainAnimator.GetBool("onGround")+" driver="+movingSuit.mainAnimator.GetBool("player_in")+" speed="+movingSuit.mainAnimator.GetFloat("move_speed_z")+" animator="+movingSuit.mainAnimator.enabled+" clip="+string.Join(",",movingSuit.mainAnimator.GetCurrentAnimatorClipInfo(0).Select(c=>c.clip.name).ToArray())+" bones="+string.Join(",",legs.Select(b=>b.name).Take(12).ToArray()));
                     File.WriteAllText(Path.Combine(signals,"observer-leg-degrees"),maxAngle.ToString("F2"));
                     Signal("host-suit-walk");
                     while(!Has("guest-collision-hp"))yield return null;

@@ -615,6 +615,7 @@ namespace BelowZeroDive
             }
         }
         public void Dispose(){
+            if(animatedSuit && animatedSuit.mainAnimator && !Occupied(animatedSuit))animatedSuit.mainAnimator.SetBool("player_in",false);
             closed=true;ReleaseCabAnimator();RestorePilotCollisions();ClearChairs();ReleasePassenger();Reset(true);
             var player=Player.main;
             var room=player?player.currentInterior as SeaTruckSegment:null;

@@ -44,6 +44,7 @@ namespace BelowZeroDive {
             var left=Drill(suit.leftArmAttach);var right=Drill(suit.rightArmAttach);
             if(left)left.SetBool("use_tool",remote && (suitFlags&32)!=0);
             if(right)right.SetBool("use_tool",remote && (suitFlags&64)!=0);
+            suit.mainAnimator.SetBool("player_in",remote);
             if(!remote){animatedSuit=null;return;}
             for(int i=0;i<suitFloats.Length;i++)suit.mainAnimator.SetFloat(suitFloats[i],suitValues[i]);
             for(int i=0;i<suitBools.Length;i++)suit.mainAnimator.SetBool(suitBools[i],(suitFlags&(1<<i))!=0);
