@@ -1,4 +1,4 @@
-﻿param([string]$TestDir,[array]$Jobs,[string]$Code,[string]$Tag,[int]$Timeout,[switch]$SavedBuild)
+param([string]$TestDir,[array]$Jobs,[string]$Code,[string]$Tag,[int]$Timeout,[switch]$SavedBuild)
 $ErrorActionPreference='Stop'
 $running=@{}
 function Start-Client([string]$Role,[string]$Phase){
@@ -8,7 +8,7 @@ function Start-Client([string]$Role,[string]$Phase){
     $launch=@($mode,'127.0.0.1',$Code)
     if($env:DIVELINK_QA_CLEAN_GUEST -eq '1' -and $Role -eq 'guest' -and $Phase -eq 'crash'){$launch+='slot0000'}
     if($env:DIVELINK_QA_LAN_MENU -ne "1"){[IO.File]::WriteAllLines("$dir/BepInEx/config/DiveLinkLaunch.txt",$launch)}
-    if($desktop -and ($env:DIVELINK_QA_DAMAGED_TRAIN -eq '1' -or $env:DIVELINK_QA_CHARGERS -eq '1')){
+    if($desktop -and ($env:DIVELINK_QA_DAMAGED_TRAIN -eq '1' -or $env:DIVELINK_QA_CHARGERS -eq '1' -or $env:DIVELINK_QA_LAN_MENU -eq '1')){
         $p=$desktop.Start($dir,"-screen-fullscreen 0 -screen-width 800 -screen-height 450 -job-worker-count 4 -logFile $Tag-$Phase.log")
     }else{
         $p=Start-Process "$dir/SubnauticaZero.exe" -ArgumentList "-batchmode -nographics -noaudio -job-worker-count 4 -logFile $Tag-$Phase.log" -WorkingDirectory $dir -WindowStyle Hidden -PassThru

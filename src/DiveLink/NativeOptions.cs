@@ -38,11 +38,11 @@ namespace BelowZeroDive {
                 var mod=UnityEngine.Object.FindObjectOfType<DivePlugin>();if(!mod)return;
                 mod.options=__instance;mod.sessionTab=__instance.AddTab("Мультиплеер");
                 mod.optionState=null;mod.nextOptions=0;
-                if(mod.selectSession)mod.SelectSessionTab();
                 mod.FillSessionTab();
+                mod.optionState=mod.OptionsState();
             }
         }
-        void Option(string label,Action click){options.AddButton(sessionTab,label,()=>{click();optionState=null;});}
+        void Option(string label,Action click){options.AddButton(sessionTab,label,()=>click());}
         void Title(string label){options.AddHeading(sessionTab,label);}
         void EditOption(string label,string value,int max,Action<string> commit){
             Option(label+"  "+value,()=>uGUI.main.userInput.RequestString(label,"Готово",value,max,s=>{commit(s);optionState=null;}));
@@ -57,10 +57,13 @@ namespace BelowZeroDive {
             if(!Player.main && !joining && visible!=showLan)SetBrowser(visible);
             if(!visible || Time.realtimeSinceStartup<nextOptions)return;
             nextOptions=Time.realtimeSinceStartup+.25f;
-            string state=(link==null?"-":link.Code+link.Visible)+error+vaultNotice+lanMessage+joining+createOpen+joinAddress+joinCode+
-                (browser==null?"":string.Join(",",browser.Sessions.Select(r=>r.Address+"/"+r.Full+"/"+r.OpenInvite).ToArray()));
+            string state=OptionsState();
             if(state==optionState)return;
             optionState=state;clearTab.Invoke(options,new object[]{sessionTab});FillSessionTab();
+        }
+        string OptionsState(){
+            return (link==null?"-":link.Code+link.Visible)+error+vaultNotice+lanMessage+joining+createOpen+joinAddress+joinCode+
+                (browser==null?"":string.Join(",",browser.Sessions.Select(r=>r.Address+"/"+r.Full+"/"+r.OpenInvite).ToArray()));
         }
         void FillSessionTab(){
             if(!Player.main){

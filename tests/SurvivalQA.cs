@@ -172,7 +172,8 @@ public partial class PairQA {
         if(role=="host")File.WriteAllLines(listPath,population());
         while(!File.Exists(listPath))yield return null;
         var expected=File.ReadAllLines(listPath);
-        if(expected.Length<2 || !expected.Any(k=>k.Contains("Chunk:")))throw new Exception("No streamed outcrops in natural loot comparison");
+        var supported=(System.Collections.Generic.HashSet<string>)AccessTools.Field(typeof(HarvestLedger),"OutcropTypes").GetValue(null);
+        if(expected.Length<2 || !expected.Any(k=>supported.Contains(k.Split(':')[0])))throw new Exception("No streamed outcrops in natural loot comparison");
         if(role=="guest"){
             float deadline=Time.realtimeSinceStartup+20;
             while(!population().SequenceEqual(expected) && Time.realtimeSinceStartup<deadline)yield return new WaitForSecondsRealtime(.3f);

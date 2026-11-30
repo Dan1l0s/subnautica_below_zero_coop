@@ -338,11 +338,11 @@ namespace BelowZeroDive
                 if(play>b.time && b.time-a.time>.02f && b.time-a.time<1.5f){
                     var velocity=Vector3.ClampMagnitude((b.point-a.point)/(b.time-a.time),12);
                     // Use the host sample interval so late packet delivery cannot reverse the estimated velocity.
-                    float coast=.42f*(1-Mathf.Exp(-(play-b.time)/.42f));
+                    float coast=.30f*(1-Mathf.Exp(-(play-b.time)/.30f));
                     target+=velocity*coast;
                 }
                 var facing=Quaternion.Slerp(a.rotation,b.rotation,weight);
-                float blend=1-Mathf.Exp(-38*Time.unscaledDeltaTime);
+                float blend=1-Mathf.Exp(-55*Time.unscaledDeltaTime);
                 var point=Vector3.Lerp(c.transform.position,target,blend);
                 c.transform.SetPositionAndRotation(point,Quaternion.Slerp(c.transform.rotation,facing,blend));
             }

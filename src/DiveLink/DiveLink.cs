@@ -165,7 +165,7 @@ namespace BelowZeroDive
                 }
             }
             if(sendMotion){
-                nextMotion=clock.ElapsedMilliseconds+50;
+                nextMotion=clock.ElapsedMilliseconds+33;
                 if(WildlifeOut!=null)SendRecords(header,4,WildlifeOut());
                 if(GroundOut!=null)SendRecords(header,5,GroundOut());
             }

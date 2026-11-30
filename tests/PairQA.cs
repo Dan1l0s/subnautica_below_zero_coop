@@ -200,7 +200,7 @@ public partial class PairQA:BaseUnityPlugin
                     return label && label.text.Contains("Скопировать код");
                 }),"native session tab copy button",8);
                 copy.onClick.Invoke();
-                if(!IngameMenu.main.selected || GUIUtility.systemCopyBuffer!=session.Code)throw new Exception("Session menu lost focus or copied the wrong invite");
+                if(!IngameMenu.main.selected || GUIUtility.systemCopyBuffer!=session.Code)throw new Exception("Copy invitation: menu selected="+IngameMenu.main.selected+" token matches="+(GUIUtility.systemCopyBuffer==session.Code)+" active button="+(copy && copy.isActiveAndEnabled));
                 toggle.Invoke(plugin,null);
                 yield return AwaitLoot(()=>!IngameMenu.main.selected,"closed native session tab");
                 Signal("host-session-menu-copy");
@@ -322,7 +322,6 @@ public partial class PairQA:BaseUnityPlugin
             hull.TakeDamage(50,craft.transform.position,DamageType.Normal,null);
             if(hull.health>=hull.maxHealth)throw new Exception("Survival damage did not affect suit");
             File.WriteAllText(Path.Combine(signals,"initial-hull"),hull.health.ToString("R",System.Globalization.CultureInfo.InvariantCulture));
-                    File.Move(Path.Combine(signals,"guest-collision-hp.tmp"),Path.Combine(signals,"guest-collision-hp"));
             while(!Has("guest-welded"))yield return null;
         }else{
             while(!Has("initial-hull"))yield return null;
@@ -347,7 +346,6 @@ public partial class PairQA:BaseUnityPlugin
             for(int i=0;i<2;i++){target.SetValue(welder,hull);weld.Invoke(welder,null);}
             if(hull.health<=initial)throw new Exception("Welder did not repair damaged Exosuit");
             File.WriteAllText(Path.Combine(signals,"weld-amount"),hull.health.ToString("R",System.Globalization.CultureInfo.InvariantCulture));
-                    File.Move(Path.Combine(signals,"guest-collision-hp.tmp"),Path.Combine(signals,"guest-collision-hp"));
             Signal("guest-welded");
         }
         float expected=float.Parse(File.ReadAllText(Path.Combine(signals,"weld-amount")),System.Globalization.CultureInfo.InvariantCulture);
@@ -468,6 +466,10 @@ public partial class PairQA:BaseUnityPlugin
         if(role=="host")File.WriteAllText(Path.Combine(signals,"removed-drill-id"),Inventory.main.container.GetItems(drill).Single().item.GetComponent<UniqueIdentifier>().Id);
         Signal(role+"-transferred-drill");
         yield return AwaitLoot(()=>Has("host-transferred-drill") && Has("guest-transferred-drill"),"both observed final inventory",60);
+        if(role=="host"){
+            var socket=suit.GetComponentsInChildren<EnergyMixin>(true).First(m=>m.compatibleBatteries.Contains(TechType.PowerCell));
+            File.WriteAllLines(Path.Combine(signals,"saved-socket"),new[]{socket.GetBatteryGameObject().GetComponent<UniqueIdentifier>().Id,socket.charge.ToString("R",System.Globalization.CultureInfo.InvariantCulture)});
+        }
         yield return SaveNativeCheckpoint(new Texture2D(2,2));
         Signal(role+"-pass");Application.Quit();
     }
@@ -545,6 +547,11 @@ public partial class PairQA:BaseUnityPlugin
         var suit=FindObjectsOfType<Exosuit>().First(s=>s && s.modules!=null);
         Signal(role+"-drill-world");
         yield return AwaitLoot(()=>Has("guest-drill-world") && Has("host-drill-world"),"both rejoined worlds",90);
+        var saved=File.ReadAllLines(Path.Combine(signals,"saved-socket"));
+        float expectedCharge=float.Parse(saved[1],System.Globalization.CultureInfo.InvariantCulture);
+        yield return AwaitLoot(()=>suit.GetComponentsInChildren<EnergyMixin>(true).Count(m=>m.GetBatteryGameObject() &&
+            m.GetBatteryGameObject().GetComponent<UniqueIdentifier>().Id==saved[0] && Mathf.Abs(m.charge-expectedCharge)<1)==1 &&
+            Inventory.main.container.GetCount(TechType.PowerCell)==0,"one original cell and matching charge after rejoin");
         var slots=new List<string>();suit.modules.GetSlots(EquipmentType.ExosuitArm,slots);
         float until=Time.realtimeSinceStartup+8;
         while(Time.realtimeSinceStartup<until){
@@ -617,7 +624,7 @@ public partial class PairQA:BaseUnityPlugin
                 craft=tech==TechType.Exosuit?(Component)uid.GetComponentInChildren<Exosuit>():uid.GetComponentInChildren<Hoverbike>();
             }
             if(tech==TechType.Exosuit && Environment.GetEnvironmentVariable("DIVELINK_QA_DRILL_SLOT")=="1"){
-                yield return CheckSharedDrillArm((Exosuit)craft);yield break;
+                yield return VehicleCellTrip(craft);yield return CheckSharedDrillArm((Exosuit)craft);yield break;
             }
             if(tech==TechType.Exosuit){yield return VehicleCellTrip(craft);yield return WeldSuit(craft);}
             Player.main.ExitCurrentInterior();
@@ -638,6 +645,8 @@ public partial class PairQA:BaseUnityPlugin
                     var movingSuit=(Exosuit)craft;
                     float movingUntil=Time.realtimeSinceStartup+8;
                     while(!Has("host-suit-walk") && Time.realtimeSinceStartup<movingUntil){
+                        // Drive the native walking animator with repeatable ground contact and forward motion.
+                        AccessTools.Field(typeof(Vehicle),"timeOnGround").SetValue(movingSuit,Time.time);
                         movingSuit.GetComponent<Rigidbody>().velocity=movingSuit.transform.forward*2;
                         yield return new WaitForFixedUpdate();
                     }
@@ -662,6 +671,18 @@ public partial class PairQA:BaseUnityPlugin
                 if(tech==TechType.Exosuit){
                     var movingSuit=(Exosuit)craft;
                     yield return AwaitLoot(()=>!movingSuit.GetPilotingMode() && movingSuit.mainAnimator.GetFloat("move_speed_z")>.5f,"observer Prawn locomotion",12);
+                    var legs=movingSuit.GetComponentsInChildren<SkinnedMeshRenderer>().SelectMany(mesh=>mesh.bones)
+                        .Where(b=>b && System.Text.RegularExpressions.Regex.IsMatch(b.name,"leg|foot|ankle|thigh|shin|calf|knee",System.Text.RegularExpressions.RegexOptions.IgnoreCase)).Distinct().ToArray();
+                    if(legs.Length==0)throw new Exception("Prawn legs missing on observer: "+string.Join(",",movingSuit.GetComponentsInChildren<SkinnedMeshRenderer>().SelectMany(mesh=>mesh.bones).Where(b=>b).Select(b=>b.name).Distinct().Take(60).ToArray()));
+                    var initial=legs.Select(b=>b.localRotation).ToArray();
+                    float end=Time.realtimeSinceStartup+4,maxAngle=0;
+                    while(Time.realtimeSinceStartup<end && maxAngle<4){
+                        MainCameraControl.main.LookAt(movingSuit.transform.position);
+                        for(int j=0;j<legs.Length;j++)maxAngle=Mathf.Max(maxAngle,Quaternion.Angle(initial[j],legs[j].localRotation));
+                        yield return null;
+                    }
+                    if(maxAngle<4)throw new Exception("Remote suit leg bones stayed still: "+maxAngle);
+                    File.WriteAllText(Path.Combine(signals,"observer-leg-degrees"),maxAngle.ToString("F2"));
                     Signal("host-suit-walk");
                     while(!Has("guest-collision-hp"))yield return null;
                     var hp=float.Parse(File.ReadAllText(Path.Combine(signals,"guest-collision-hp")),System.Globalization.CultureInfo.InvariantCulture);

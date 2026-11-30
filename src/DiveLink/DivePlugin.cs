@@ -15,7 +15,11 @@ namespace BelowZeroDive
         float nextTick;
         string address = "127.0.0.1", code = "", error = "";
         string hostCode; bool automatic; string[] launch;
-        void Awake() { Camera.onPreCull+=AlignCabinView;new HarmonyLib.Harmony("local.belowzero.divelink.harvest").PatchAll(typeof(DivePlugin).Assembly);
+        void Awake() {
+            // Below Zero also destroys persistent roots when returning to its main menu.
+            var plugins=transform.root.gameObject;
+            if(!plugins.GetComponent<SceneCleanerPreserve>())plugins.AddComponent<SceneCleanerPreserve>();
+            Camera.onPreCull+=AlignCabinView;new HarmonyLib.Harmony("local.belowzero.divelink.harvest").PatchAll(typeof(DivePlugin).Assembly);
             string file=System.IO.Path.Combine(BepInEx.Paths.ConfigPath,"DiveLinkLaunch.txt");
             if(System.IO.File.Exists(file)){ launch=System.IO.File.ReadAllLines(file); System.IO.File.Delete(file); }
             Logger.LogInfo("Dive Link ready. Press F6 in a loaded world."); }
@@ -30,6 +34,13 @@ namespace BelowZeroDive
             var loader=(System.Collections.IEnumerator)HarmonyLib.AccessTools.Method(typeof(uGUI_MainMenu),"LoadGameAsync").Invoke(mainMenu,
                 new object[]{launch[3],info.session,info.changeSet,info.gameModePresetId,info.gameOptions,info.storyVersion});
             yield return loader;
+        }
+        [HarmonyLib.HarmonyPatch(typeof(SceneCleaner),"Open")]
+        static class LeavingWorld{
+            static void Prefix(){
+                var mod=UnityEngine.Object.FindObjectOfType<DivePlugin>();if(!mod)return;
+                mod.StopLink();mod.launch=null;mod.wasInWorld=false;mod.automatic=false;mod.menu=false;
+            }
         }
         void AlignCabinView(Camera camera){if(Fleet.Active!=null && camera==MainCamera.camera)Fleet.Active.AlignPilot(true);}
         void FixedUpdate(){if(Fleet.Active!=null)Fleet.Active.AlignPilot();}
