@@ -45,11 +45,23 @@ namespace BelowZeroDive
                 cropAwards.Enqueue(f);
             }
         }
+        readonly Dictionary<string,PickPrefab> handPlants=new Dictionary<string,PickPrefab>();
+        static string HandPlantKey(PickPrefab fruit){
+            if(!HarvestLedger.HandPlant(fruit.pickTech.ToString()) || fruit.GetComponentInParent<FruitPlant>())return null;
+            return "Plant."+fruit.pickTech+":"+Coordinates(fruit.transform.position);
+        }
         void ScanGarden(){
             if(!DayNightCycle.main || SharedStation.Active==null)return;
             if(ledger!=null){
                 if(cropAwards.Count!=0 && SharedStation.Active.AwardFruit(cropAwards.Peek()))cropAwards.Dequeue();
                 foreach(var c in crops.Values)if(!c.ripe && DayNightCycle.main.timePassed>=c.due){c.ripe=true;cropBytes=null;}
+            }
+            handPlants.Clear();
+            foreach(var part in UnityEngine.Object.FindObjectsOfType<PickPrefab>()){
+                string plantKey=HandPlantKey(part);
+                if(plantKey==null)continue;
+                handPlants[plantKey]=part;
+                if(removed.Contains(plantKey))part.SetPickedState(true);
             }
             nextFruitKeys.Clear();
             foreach(var plant in UnityEngine.Object.FindObjectsOfType<FruitPlant>()){
@@ -68,6 +80,15 @@ namespace BelowZeroDive
             return !fruitKeys.TryGetValue(fruit,out key) || !crops.TryGetValue(key,out crop) || crop.ripe;
         }
         internal bool ClickFruit(PickPrefab fruit){
+            var handKey=HandPlantKey(fruit);
+            if(handKey!=null){
+                if(!Inventory.main.container.HasRoomFor(fruit.pickTech) || !(bool)allowedFruit.Invoke(fruit,null) || removed.Contains(handKey))return false;
+                handPlants[handKey]=fruit;
+                if(ledger!=null){
+                    if(Commit(handKey,Guid.NewGuid().ToString("N"),link.Profile))Hide(handKey);
+                }else if(link.Visible && ticket==""){requested=handKey;ticket=Guid.NewGuid().ToString("N");}
+                return false;
+            }
             var plant=fruit.GetComponentInParent<FruitPlant>();
             if(!plant || !plant.fruitSpawnEnabled || fruit.destroyOnPicked || !ItemData.Fruit(fruit.pickTech.ToString()) || plant.fruits==null)return true;
             int i=Array.IndexOf(plant.fruits,fruit);if(i<0)return true;

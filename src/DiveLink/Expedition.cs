@@ -22,7 +22,7 @@ namespace BelowZeroDive
         SnapshotStream stream=new SnapshotStream();
         string ack=",0", world, record;
         byte[] payload;
-        bool applying,dirty;
+        bool applying,dirty,scanNotificationsReady;
         float nextWrite;
         static readonly CultureInfo culture=CultureInfo.InvariantCulture;
 
@@ -37,7 +37,7 @@ namespace BelowZeroDive
         }
         void Bind(string id){
             if(world==id)return;
-            world=null;bodyParts.Clear();scanned.Clear();baseline.Clear();discoveries.Clear();payload=null;ack=",0";stream=new SnapshotStream();
+            world=null;scanNotificationsReady=false;bodyParts.Clear();scanned.Clear();baseline.Clear();discoveries.Clear();payload=null;ack=",0";stream=new SnapshotStream();
             if(!CargoStore.Identifier(id) || !SaveLoadManager.main || SaveLoadManager.main.isLoading || WaitScreen.IsWaiting ||
                 !Story.StoryGoalManager.main || Story.StoryGoalManager.main.completedGoals==null)return;
             IndexStoryFlags(Story.StoryGoalManager.main);
@@ -125,8 +125,8 @@ namespace BelowZeroDive
                     var manager=Story.StoryGoalManager.main;string goal=key.Substring(1);
                     if(manager && !manager.IsGoalComplete(goal)){manager.OnGoalComplete(goal);StoryDevices.AfterSharedGoal(goal);}
                 }
-                else if(key[0]=='E'){string page=key.Substring(1);if(!PDAEncyclopedia.ContainsEntry(page))PDAEncyclopedia.Add(page,false,false);}
-                else{var tech=(TechType)int.Parse(key,culture);if(!KnownTech.Contains(tech))KnownTech.Add(tech,false,false);}
+                else if(key[0]=='E'){string page=key.Substring(1);if(!PDAEncyclopedia.ContainsEntry(page))PDAEncyclopedia.Add(page,scanNotificationsReady,scanNotificationsReady);}
+                else{var tech=(TechType)int.Parse(key,culture);if(!KnownTech.Contains(tech))KnownTech.Add(tech,false,scanNotificationsReady);}
             }
             finally{applying=false;}
         }
@@ -222,6 +222,7 @@ namespace BelowZeroDive
                     else changed|=discoveries.Remove(n);
                     Apply(n);
                 }
+                scanNotificationsReady=true;
                 if(changed)Save();
             });
         }

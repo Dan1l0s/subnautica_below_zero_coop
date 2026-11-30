@@ -121,7 +121,9 @@ public partial class PairQA:BaseUnityPlugin
             yield return AwaitLoot(()=>(bool)AccessTools.Method(typeof(DivePlugin),"MenuReady").Invoke(null,new object[]{uGUI_MainMenu.main}),"stock main menu available",80);
             var plugin=FindObjectOfType<DivePlugin>();if(!plugin)throw new Exception("Missing plugin");
             AccessTools.Field(typeof(DivePlugin),"launch").SetValue(plugin,null);
-            AccessTools.Method(typeof(DivePlugin),"SetBrowser").Invoke(plugin,new object[]{true});
+            var menuButton=uGUI_MainMenu.main.primaryOptions.GetComponentsInChildren<UnityEngine.UI.Button>().FirstOrDefault(b=>b.name=="DiveLinkMultiplayer");
+            if(!menuButton)throw new Exception("Native multiplayer button missing");
+            menuButton.onClick.Invoke();
             bool openLan=phase=="reload" || Environment.GetEnvironmentVariable("DIVELINK_QA_OPEN")=="1";
             if(role=="host"){
                 AccessTools.Field(typeof(DivePlugin),"createOpen").SetValue(plugin,openLan);

@@ -307,8 +307,41 @@ public partial class PairQA {
         }
         Signal(role+"-pass");
     }
+    IEnumerator GalenaPickup(){
+        var resource=CraftData.GetPrefabForTechTypeAsync(TechType.BreakableLead,false);yield return resource;
+        var point=site+Vector3.right*3;
+        var ore=Instantiate(resource.GetResult(),point,Quaternion.identity).GetComponentInChildren<BreakableResource>();
+        Player.main.SetPosition(point+Vector3.up);
+        var key=(string)AccessTools.Method(typeof(Harvest),"RockKey").Invoke(null,new object[]{ore});
+        if(key==null)throw new Exception("Galena prefab not supported");
+        int before=Inventory.main.container.GetCount(TechType.Lead);
+        Signal(role+"-galena");
+        while(!Has("host-galena") || !Has("guest-galena"))yield return null;
+        if(role=="guest"){
+            // Force the native roll to produce lead in this fixture.
+            ore.defaultPrefabTechType=TechType.Lead;ore.prefabList.Clear();
+            ore.BreakIntoResources();
+        }
+        string uid=new Guid(CargoStore.Id("outcrop|"+key)).ToString("D");
+        UniqueIdentifier drop=null;
+        yield return AwaitLoot(()=>UniqueIdentifier.TryGetIdentifier(uid,out drop) && drop,"shared galena product");
+        yield return new WaitForSecondsRealtime(1);
+        if(role=="guest"){
+            Player.main.SetPosition(drop.transform.position+Vector3.up);
+            float clicked=Time.realtimeSinceStartup;
+            drop.GetComponent<Pickupable>().OnHandClick(Player.main.GetComponent<GUIHand>());
+            yield return AwaitLoot(()=>Inventory.main.container.GetCount(TechType.Lead)==before+1,"rolling lead in guest backpack");
+            File.WriteAllText(Path.Combine(signals,"galena-pickup-seconds"),(Time.realtimeSinceStartup-clicked).ToString("F3"));
+            Signal("guest-has-lead");
+        }else{
+            while(!Has("guest-has-lead"))yield return null;
+            yield return AwaitLoot(()=>!drop || !drop.gameObject.activeInHierarchy,"host removed claimed lead");
+            if(Inventory.main.container.GetCount(TechType.Lead)!=before)throw new Exception("Duplicate galena grant");
+        }
+    }
     IEnumerator OutcropTest(){
         while(!Has("host-ready") || !Has("guest-ready"))yield return null;
+        yield return GalenaPickup();
         var asset=CraftData.GetPrefabForTechTypeAsync(TechType.LimestoneChunk,false);yield return asset;
         var pt=site+Vector3.forward*1.5f;
         var obj=Instantiate(asset.GetResult(),pt,Quaternion.identity);
@@ -398,8 +431,10 @@ public partial class PairQA {
             if(!reachable)throw new Exception("No unobstructed approach to natural rock product");
             int before=Inventory.main.container.GetCount(kind);
             yield return new WaitForSecondsRealtime(.25f);
+            float clicked=Time.realtimeSinceStartup;
             mineral.OnHandClick(Player.main.GetComponent<GUIHand>());
             yield return AwaitLoot(()=>Inventory.main.container.GetCount(kind)==before+1,"natural rock pickup");
+            File.WriteAllText(Path.Combine(signals,"guest-pickup-seconds"),(Time.realtimeSinceStartup-clicked).ToString("F3"));
         }
         Signal(role+"-natural-outcrop");
         while(!Has("host-natural-outcrop")||!Has("guest-natural-outcrop"))yield return null;

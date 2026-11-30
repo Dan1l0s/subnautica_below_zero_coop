@@ -42,7 +42,9 @@ namespace BelowZeroDive
             if(!scanned.TryGetValue(tech,out ids))scanned.Add(tech,ids=new HashSet<string>());
             int count;baseline.TryGetValue(tech,out count);
             if(id==null){count=Math.Max(initial,count);baseline[tech]=count;}
-            else ids.Add(id);
+            else if(ids.Add(id) && world!=null && link.Visible && scanNotificationsReady){
+                ErrorMessage.AddMessage("Новый скан: "+Language.main.Get(tech)+". Откройте КПК.");
+            }
             if(PDAScanner.ContainsCompleteEntry(tech))return;
             var entry=PDAScanner.GetEntryData(tech);
             count+=ids.Count;
@@ -50,6 +52,12 @@ namespace BelowZeroDive
                 PDAScanner.CompleteAllEntriesWhichUnlocks(entry.blueprint);
                 unlockScan.Invoke(null,new object[]{entry,true,true,false});
             }else addScan.Invoke(null,new object[]{tech,count});
+        }
+        static string FragmentId(TechType type,Vector3 p){
+            return CargoStore.Id(((int)type)+"|"+Mathf.RoundToInt(p.x*10)+"|"+Mathf.RoundToInt(p.y*10)+"|"+Mathf.RoundToInt(p.z*10));
+        }
+        internal bool ScannedFragment(TechType type,Vector3 point){
+            HashSet<string> ids;return scanned.TryGetValue(type,out ids) && ids.Contains(FragmentId(type,point));
         }
         internal string Fragment(PDAScanner.ScanTarget target,out bool seen){
             seen=false;
@@ -59,7 +67,7 @@ namespace BelowZeroDive
             if(lastFragment!=target.gameObject || lastFragmentType!=target.techType){
                 lastFragment=target.gameObject;lastFragmentType=target.techType;
                 var p=lastFragment.transform.position;
-                lastFragmentId=CargoStore.Id(((int)target.techType)+"|"+Mathf.RoundToInt(p.x*10)+"|"+Mathf.RoundToInt(p.y*10)+"|"+Mathf.RoundToInt(p.z*10));
+                lastFragmentId=FragmentId(target.techType,p);
             }
             string id=lastFragmentId;
             HashSet<string> ids;

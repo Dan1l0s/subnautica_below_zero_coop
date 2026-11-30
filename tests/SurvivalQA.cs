@@ -94,7 +94,36 @@ public partial class PairQA {
         }
         while(!Has("guest-verified-pod-exit"))yield return null;
     }
+    IEnumerator HandPlantTrip(){
+        var type=TechType.GenericRibbon;
+        var prefab=CraftData.GetPrefabForTechTypeAsync(type,false);yield return prefab;
+        var point=site+Vector3.right*2;
+        var plant=Instantiate(prefab.GetResult(),point,Quaternion.identity);
+        Player.main.SetPosition(point+Vector3.up);
+        int before=Inventory.main.container.GetCount(type);
+        Signal(role+"-ribbon-present");
+        while(!Has("host-ribbon-present") || !Has("guest-ribbon-present"))yield return null;
+        yield return new WaitForSecondsRealtime(2);
+        if(role=="host"){
+            var hand=Player.main.GetComponent<GUIHand>();
+            var fruit=plant.GetComponentInChildren<PickPrefab>();
+            if(fruit)fruit.OnHandClick(hand);
+            else plant.GetComponentInChildren<Pickupable>().OnHandClick(hand);
+            float start=Time.realtimeSinceStartup;
+            yield return AwaitLoot(()=>Inventory.main.container.GetCount(type)==before+1,"ribbon collected by host");
+            File.WriteAllText(Path.Combine(signals,"host-ribbon-pickup-seconds"),(Time.realtimeSinceStartup-start).ToString("F3"));
+            Signal("host-picked-ribbon");
+        }else{
+            while(!Has("host-picked-ribbon"))yield return null;
+            yield return AwaitLoot(()=>!plant || !plant.activeInHierarchy ||
+                (!plant.GetComponentInChildren<PickPrefab>() && !plant.GetComponentInChildren<Pickupable>()),"guest plant disappeared");
+            if(Inventory.main.container.GetCount(type)!=before)throw new Exception("Guest received a duplicate ribbon");
+            Signal("guest-ribbon-removed");
+        }
+        while(!Has("guest-ribbon-removed"))yield return null;
+    }
     IEnumerator CompareMinerals(){
+        yield return HandPlantTrip();
         var point=site+new Vector3(1.4f,.7f,1.5f);
         var type=role=="host"?TechType.Quartz:TechType.Diamond;
         var asset=CraftData.GetPrefabForTechTypeAsync(type,false);yield return asset;
@@ -490,7 +519,18 @@ public partial class PairQA {
         var asset=CraftData.GetPrefabForTechTypeAsync(kind,false);yield return asset;
         for(int i=0;i<entry.totalFragments;i++){
             var point=site+Vector3.forward*(2+i*2);
-            var obj=Instantiate(asset.GetResult(),point,Quaternion.identity);
+            GameObject obj=null;
+            if(role=="host")obj=Instantiate(asset.GetResult(),point,Quaternion.identity);
+            else{
+                var stray=Instantiate(asset.GetResult(),point+Vector3.right*4,Quaternion.identity);
+                yield return AwaitLoot(()=>{
+                    var match=FindObjectsOfType<TechTag>().FirstOrDefault(tag=>tag.type==kind && Vector3.Distance(tag.transform.position,point)<.15f);
+                    if(match)obj=match.gameObject;
+                    return obj && !stray.activeInHierarchy;
+                },"host fragment replicated and guest-only fragment removed",30);
+            }
+            Signal(role+"-fragment-placement-"+i);
+            while(!Has("host-fragment-placement-"+i) || !Has("guest-fragment-placement-"+i))yield return null;
             Player.main.SetPosition(point+Vector3.back*2+Vector3.up*.25f);
             MainCameraControl.main.LookAt(point);
             yield return new WaitForSecondsRealtime(1);

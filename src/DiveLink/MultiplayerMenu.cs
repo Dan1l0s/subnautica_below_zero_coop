@@ -8,6 +8,8 @@ using System.Threading.Tasks;
 using BepInEx;
 using HarmonyLib;
 using UnityEngine;
+using UnityEngine.UI;
+using System.Linq;
 
 namespace BelowZeroDive {
     public sealed partial class DivePlugin {
@@ -31,8 +33,33 @@ namespace BelowZeroDive {
             showLan=open;lanMessage="";
             if(!open){if(browser!=null){browser.Dispose();browser=null;}ReleaseCanvas();}
         }
+        Button multiplayerButton;
+        void AttachMenuButton(uGUI_MainMenu main){
+            if((multiplayerButton && multiplayerButton.transform.IsChildOf(main.primaryOptions.transform)) || !MenuReady(main))return;
+            var options=main.primaryOptions.GetComponentsInChildren<Button>(false);
+            var source=options.FirstOrDefault(b=>b.GetComponentInChildren<TMPro.TMP_Text>(true));
+            if(!source)return;
+            var button=Instantiate(source,source.transform.parent,false);
+            button.name="DiveLinkMultiplayer";
+            button.onClick=new Button.ButtonClickedEvent();
+            button.onClick.AddListener(()=>SetBrowser(true));
+            foreach(var localized in button.GetComponentsInChildren<uGUI_LocalizeText>(true))localized.enabled=false;
+            button.GetComponentInChildren<TMPro.TMP_Text>(true).text="Мультиплеер";
+            var siblings=options.Where(b=>b.transform.parent==source.transform.parent).ToArray();
+            if(source.transform.parent.GetComponent<LayoutGroup>()){
+                button.transform.SetSiblingIndex(source.transform.GetSiblingIndex()+1);
+            }else{
+                var ordered=siblings.OrderByDescending(b=>b.transform.localPosition.y).ToArray();
+                var last=ordered[ordered.Length-1].transform;
+                float gap=ordered.Length>1?ordered[ordered.Length-2].transform.localPosition.y-last.localPosition.y:0;
+                button.transform.localPosition=last.localPosition-Vector3.up*(gap>0?gap:((RectTransform)last).rect.height);
+            }
+            multiplayerButton=button;
+        }
         void TickLan(){
-            if(Player.main && showLan)SetBrowser(false);
+            var main=uGUI_MainMenu.main;
+            if(main && main.primaryOptions && main.primaryOptions.isActiveAndEnabled)AttachMenuButton(main);
+            if(Player.main && showLan && (!main || !main.isActiveAndEnabled))SetBrowser(false);
             try{
                 if(link!=null && hosting && Player.main){
                     if(advertiser==null && Time.realtimeSinceStartup>=retryLan)advertiser=new LanBrowser(true,DiveLink.Port);
@@ -96,7 +123,7 @@ namespace BelowZeroDive {
             try{
                 float w=Screen.width/scale,h=Screen.height/scale;
                 if(!showLan){
-                    if(GUI.Button(new Rect(w-225,24,200,42),"Мультиплеер",secondaryStyle))SetBrowser(true);
+                    if(!multiplayerButton && GUI.Button(new Rect(w-225,24,200,42),"Мультиплеер",secondaryStyle))SetBrowser(true);
                     if(launch!=null && launch[0]=="host"){GUI.Box(new Rect(w-345,72,320,72),"Выберите или создайте мир хоста");if(launch.Length>3 && launch[3]=="open")GUI.Label(new Rect(w-315,106,280,32),"Вход из локальной сети без пароля");else if(GUI.Button(new Rect(w-333,104,296,32),"Скопировать код   "+launch[2]))GUIUtility.systemCopyBuffer=launch[2];}
                     return;
                 }

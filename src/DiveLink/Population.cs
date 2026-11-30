@@ -31,11 +31,34 @@ namespace BelowZeroDive
             result=new Vector3(x,y,z)*.1f;return true;
         }
         IEnumerable<KeyValuePair<string,GameObject>> Natural(){
+            foreach(var tag in UnityEngine.Object.FindObjectsOfType<TechTag>()){
+                var entry=PDAScanner.GetEntryData(tag.type);
+                if(entry==null || !entry.isFragment || !entry.destroyAfterScan || !tag.GetComponent<PrefabIdentifier>() ||
+                    tag.GetComponentInParent<Player>() || tag.GetComponentInParent<SubRoot>())continue;
+                string key=tag.type+":"+Coordinates(tag.transform.position);
+                if(Expedition.Active!=null && Expedition.Active.ScannedFragment(tag.type,tag.transform.position)){
+                    tag.gameObject.SetActive(false);continue;
+                }
+                yield return new KeyValuePair<string,GameObject>(key,tag.gameObject);
+            }
+            foreach(var pair in handPlants){
+                if(pair.Value && !removed.Contains(pair.Key) && CraftData.GetTechType(pair.Value.gameObject)==pair.Value.pickTech)
+                    yield return new KeyValuePair<string,GameObject>(pair.Key,pair.Value.gameObject);
+            }
             foreach(var pair in rocks)if(pair.Value && !stones.ContainsKey(pair.Key))
                 yield return new KeyValuePair<string,GameObject>(pair.Key,pair.Value.gameObject);
             foreach(var pair in loaded)if(pair.Value && Loose(pair.Value) && !pair.Key.StartsWith("Rock",StringComparison.Ordinal) && !removed.Contains(pair.Key) &&
                 !pair.Value.GetComponentInParent<SubRoot>() && !pair.Value.GetComponentInParent<Player>())
                 yield return new KeyValuePair<string,GameObject>(pair.Key,pair.Value.gameObject);
+        }
+        static bool FragmentPoint(string key,out TechType type,out Vector3 point){
+            point=Vector3.zero;var parts=key.Split(':');
+            if(!Enum.TryParse(parts[0],out type) || type.ToString()!=parts[0] || !ParseCoordinates(parts,1,out point))return false;
+            var entry=PDAScanner.GetEntryData(type);return entry!=null && entry.isFragment && entry.destroyAfterScan;
+        }
+        bool UsedFragment(string key){
+            TechType type;Vector3 point;
+            return Expedition.Active!=null && FragmentPoint(key,out type,out point) && Expedition.Active.ScannedFragment(type,point);
         }
         void PopulationIn(string frame){
             if(ledger!=null){populationAck=frame;return;}
@@ -45,8 +68,8 @@ namespace BelowZeroDive
                 if(!ParseCoordinates(records[0].Split(':'),0,out center)){hasPopulation=false;return;}
                 var next=new Dictionary<string,Quaternion>();
                 for(int i=1;i<records.Length;i++){
-                    var fields=records[i].Split(',');Vector3 angles,point;
-                    if(fields.Length!=2 || !(HarvestLedger.ValidKey(fields[0]) || RockPoint(fields[0],out point)) ||
+                    var fields=records[i].Split(',');Vector3 angles,point;TechType fragment;
+                    if(fields.Length!=2 || !(HarvestLedger.ValidKey(fields[0]) || RockPoint(fields[0],out point) || FragmentPoint(fields[0],out fragment,out point)) ||
                         !ParseCoordinates(fields[1].Split(':'),0,out angles))return;
                     next[fields[0]]=Quaternion.Euler(angles);
                 }
@@ -76,25 +99,27 @@ namespace BelowZeroDive
             }
             foreach(var pair in hiddenPopulation.ToArray()){
                 if(!pair.Key){hiddenPopulation.Remove(pair.Key);continue;}
-                if(wantedPopulation.ContainsKey(pair.Value) && !removed.Contains(pair.Value) && !stones.ContainsKey(pair.Value)){
+                if(wantedPopulation.ContainsKey(pair.Value) && !UsedFragment(pair.Value) && !removed.Contains(pair.Value) && !stones.ContainsKey(pair.Value)){
                     pair.Key.SetActive(true);hiddenPopulation.Remove(pair.Key);existing.Add(pair.Value);
                 }
             }
             foreach(var pair in wantedPopulation){
                 GameObject replica;
-                if(existing.Contains(pair.Key) || removed.Contains(pair.Key) || stones.ContainsKey(pair.Key) || (replicas.TryGetValue(pair.Key,out replica) && replica))continue;
+                if(UsedFragment(pair.Key) || existing.Contains(pair.Key) || removed.Contains(pair.Key) || stones.ContainsKey(pair.Key) || (replicas.TryGetValue(pair.Key,out replica) && replica))continue;
                 if(loadingPopulation.Add(pair.Key))runner.StartCoroutine(ShowNatural(pair.Key,pair.Value));
             }
         }
         IEnumerator ShowNatural(string key,Quaternion rotation){
             try{
                 var fields=key.Split(':');Vector3 point;TechType type;
-                if(!Enum.TryParse(fields[0],out type) || !ParseCoordinates(fields,1,out point))yield break;
+                var token=fields[0].StartsWith("Plant.",StringComparison.Ordinal)?fields[0].Substring(6):fields[0];
+                if(!Enum.TryParse(token,out type) || !ParseCoordinates(fields,1,out point))yield break;
                 var asset=CraftData.GetPrefabForTechTypeAsync(type,false);yield return asset;
-                if(Active!=this || !hasPopulation || !wantedPopulation.ContainsKey(key) || removed.Contains(key) || stones.ContainsKey(key) || !asset.GetResult())yield break;
+                if(Active!=this || UsedFragment(key) || !hasPopulation || !wantedPopulation.ContainsKey(key) || removed.Contains(key) || stones.ContainsKey(key) || !asset.GetResult())yield break;
                 Pickupable existingItem;BreakableResource existingRock;
                 if(loaded.TryGetValue(key,out existingItem) && Loose(existingItem) ||
                     rocks.TryGetValue(key,out existingRock) && existingRock && existingRock.gameObject.activeInHierarchy)yield break;
+                if(key.StartsWith("Plant.",StringComparison.Ordinal) && !asset.GetResult().GetComponent<PickPrefab>())yield break;
                 var obj=UnityEngine.Object.Instantiate(asset.GetResult(),point,rotation);
                 replicas[key]=obj;
                 var item=obj.GetComponent<Pickupable>();if(item){anchors[item]=key;loaded[key]=item;}

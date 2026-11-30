@@ -42,6 +42,27 @@ namespace BelowZeroDive
             if(ok)scanAt=0;
             return ok;
         }
+        // Reuse the object under the crosshair after the durable host claim. The snapshot
+        // delivery uses the same identity and receipt if the client disconnects beforehand.
+        internal bool TakeClaimedMineral(string key,Pickupable item){
+            if(!item || !Ready() || view==null || BagPending || !Inventory.main.container.HasRoomFor(item))return false;
+            BindDelivery(view.world);
+            if(!boundHere)return false;
+            var grant=new ItemView{id=CargoStore.Id("harvest|"+key),version=1};
+            var raw=NativeId(view.world,grant);
+            var receipts=StoryGoalManager.main.completedGoals;
+            var receipt="DiveLink.Received."+raw;
+            UniqueIdentifier other;
+            var identity=item.GetComponent<UniqueIdentifier>();
+            if(!identity || receipts.Contains(receipt) || UniqueIdentifier.TryGetIdentifier(raw,out other))return false;
+            // A world-streamed pickup must leave its cell before going into the backpack.
+            var entity=item.GetComponent<LargeWorldEntity>();
+            if(entity && LargeWorldStreamer.main && LargeWorldStreamer.main.cellManager!=null)
+                LargeWorldStreamer.main.cellManager.UnregisterEntity(entity);
+            item.transform.SetParent(Inventory.main.container.tr,false);
+            identity.Id=raw;
+            return AddToBackpack(item,Inventory.main.container,receipts,receipt);
+        }
         bool Ready(){
             return SaveLoadManager.main!=null&&!SaveLoadManager.main.isLoading&&!SaveLoadManager.main.isSaving &&
                 Inventory.main!=null&&Inventory.main.container!=null&&StoryGoalManager.main!=null&&StoryGoalManager.main.completedGoals!=null;
@@ -101,7 +122,7 @@ namespace BelowZeroDive
                     bool restored=false;
                     yield return RestoreFully(EquipmentState.Restore(go,item.kind),()=>restored=true);
                     if(!restored)yield break;
-                    if(!Ready()||view==null||view.world!=world||!Inventory.main.container.HasRoomFor(tech))yield break;
+                    if(!Ready()||view==null||view.world!=world||StoryGoalManager.main.completedGoals.Contains(receipt)||!Inventory.main.container.HasRoomFor(tech))yield break;
                     ident.Id=NativeId(world,item);p.isPickupable=true;
                     added=AddToBackpack(p,Inventory.main.container,StoryGoalManager.main.completedGoals,receipt);
                     if(added){scanAt=0;status="";}

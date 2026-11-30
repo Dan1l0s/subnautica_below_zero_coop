@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace BelowZeroDive
 {
-    [BepInPlugin("local.belowzero.divelink", "Dive Link", "0.23.8")]
+    [BepInPlugin("local.belowzero.divelink", "Dive Link", "0.23.9")]
     public sealed partial class DivePlugin : BaseUnityPlugin
     {
         DiveLink link;
@@ -53,7 +53,11 @@ namespace BelowZeroDive
             if(inWorld && Expedition.Active!=null)Expedition.Active.Tick();
             if(inWorld && SharedStation.Active!=null){SharedStation.Active.Update();if(Construction.Active!=null)Construction.Active.Tick(SharedStation.Active.WorldId);if(Fleet.Active!=null)Fleet.Active.Update(SharedStation.Active.WorldId);}
             if(link!=null && link.Denied!=null){error=link.Denied;StopLink();menu=true;}
-            if (inWorld && Input.GetKeyDown(KeyCode.F6)) menu = !menu;
+            if(inWorld && IngameMenu.main && Input.GetKeyDown(KeyCode.F6)){
+                if(IngameMenu.main.selected)IngameMenu.main.Close();
+                else if(IngameMenu.main.canBeOpen)IngameMenu.main.Open();
+                menu=false;
+            }
             if (!inWorld || link == null) return;
             bool send=Time.realtimeSinceStartup>=nextTick;
             if(send)nextTick=Time.realtimeSinceStartup+.1f;
@@ -67,7 +71,7 @@ namespace BelowZeroDive
         void OnDestroy() { Camera.onPreCull-=AlignCabinView;StopLink();DisposeMenuStyles(); }
         void OnGUI()
         {
-            if(!Player.main){DrawLan();return;}
+            if(!Player.main || MenuReady(uGUI_MainMenu.main)){DrawLan();return;}
             if (Player.main.cinematicModeActive || (uGUI.main && uGUI.main.intro && uGUI.main.intro.showing)) return;
             if (link != null && link.Visible && link.RemoteAlive && Camera.main != null)
             {
@@ -82,8 +86,9 @@ namespace BelowZeroDive
             if(SharedStation.Active!=null)SharedStation.Active.Draw();
             bool paused=IngameMenu.main!=null && IngameMenu.main.selected;
             if(!menu && !paused)return;
-            GUILayout.BeginArea(new Rect(15, 60, 380, 295), GUI.skin.box);
-            GUILayout.Label("Dive Link 0.23.8");
+            if(!paused && menu && IngameMenu.main && IngameMenu.main.canBeOpen){IngameMenu.main.Open();menu=false;}
+            GUILayout.BeginArea(sessionPanel, GUI.skin.box);
+            GUILayout.Label("Dive Link 0.23.9");
             if (link == null)
             {
                 if (GUILayout.Button("Создать сессию")) StartLink(true);
@@ -99,7 +104,9 @@ namespace BelowZeroDive
                 {
                     SharedStation.Active.Moderation();
                     GUILayout.Label("Код: " + link.Code);
-                    if (GUILayout.Button("Скопировать код")) GUIUtility.systemCopyBuffer = link.Code;
+                    if(GUILayout.Button(Time.realtimeSinceStartup<copiedUntil?"Код скопирован":"Скопировать код")){
+                        GUIUtility.systemCopyBuffer=link.Code;copiedUntil=Time.realtimeSinceStartup+2;
+                    }
                     GUILayout.Label("IPv4: " + localAddresses);
                 }
                 if (GUILayout.Button("Отключиться")) StopLink();
@@ -107,6 +114,20 @@ namespace BelowZeroDive
             if(vaultNotice.Length>0)GUILayout.Label(vaultNotice);
             if (error.Length > 0) GUILayout.Label(error);
             GUILayout.EndArea();
+        }
+
+        float copiedUntil;
+        static readonly Rect sessionPanel=new Rect(15,60,380,295);
+        // IMGUI receives these clicks separately. Keep the game's UI module from
+        // treating the same mouse press as a click outside the pause menu.
+        [HarmonyLib.HarmonyPatch(typeof(FPSInputModule),"Process")]
+        static class SessionPanelInput{
+            static bool Prefix(){
+                if(!IngameMenu.main || !IngameMenu.main.selected || !Player.main)return true;
+                var p=Input.mousePosition;
+                return !sessionPanel.Contains(new Vector2(p.x,Screen.height-p.y)) ||
+                    !(Input.GetMouseButton(0) || Input.GetMouseButtonUp(0));
+            }
         }
 
         static string StorageSlot(){

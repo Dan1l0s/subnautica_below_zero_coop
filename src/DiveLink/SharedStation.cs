@@ -71,10 +71,10 @@ namespace BelowZeroDive
             if(fault || Inventory.main==null)return;
             try{
                 float now=Time.realtimeSinceStartup;
-                if(now>=nextLoose){nextLoose=now+.12f;UpdateLoose();}
+                if(now>=nextLoose){nextLoose=now+.12f;UpdateLoose();Deliver();}
                 if(now<scanAt)return;
                 scanAt=now+2f;
-                Deliver();PublishBackpack();CaptureBag();
+                PublishBackpack();CaptureBag();
                 if(store!=null)Scan();
                 else {
                     Clean(Inventory.main.container,false,"",0);

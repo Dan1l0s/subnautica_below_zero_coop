@@ -37,6 +37,12 @@ class Tests {
     var harvest=new HarvestLedger(path);
     Check(harvest.Claim(fresh,ticket,recipient),"durable harvest grant with recipient");
     Check(HarvestLedger.ValidKey("RockLimestoneChunk.Copper:1:2:3") && !HarvestLedger.ValidKey("RockUnknown.Copper:1:2:3"),"outcrop grant has a distinct durable identity");
+    string plant="Plant.GenericRibbon:11:22:33",lead="RockBreakableLead.Lead:44:55:66";
+    var gathering=new HarvestLedger(Path.Combine(root,"gather.log"));
+    Check(gathering.Claim(plant,ticket,recipient) && gathering.Claim(lead,ticket,recipient),"hand plant and galena grants");
+    var resumed=new HarvestLedger(Path.Combine(root,"gather.log"));
+    Check(!resumed.Claim(lead,Guid.NewGuid().ToString("N"),recipient) && !resumed.Claim(plant,Guid.NewGuid().ToString("N"),recipient)
+        && !HarvestLedger.ValidKey("RockBreakableLead.GenericRibbon:1:2:3"),"plant and galena claims remain unique on reload");
     string fishKey="Fish.ArcticPeeper:"+Guid.NewGuid().ToString("D");
     Check(harvest.Claim(fishKey,ticket,recipient) && !new HarvestLedger(path).Claim(fishKey,Guid.NewGuid().ToString("N"),recipient)
         && ItemData.Valid("ArcticPeeper!Fresh"),"one durable catch per host fish identity");

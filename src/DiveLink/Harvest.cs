@@ -45,14 +45,14 @@ namespace BelowZeroDive
         }
         static readonly HashSet<TechType> minerals=new HashSet<TechType>(Array.ConvertAll(HarvestLedger.Minerals,
             name=>(TechType)Enum.Parse(typeof(TechType),name)));
-        static bool Supported(Pickupable p){return p && minerals.Contains(p.GetTechType());}
+        static bool Supported(Pickupable p){return p && (minerals.Contains(p.GetTechType()) || HarvestLedger.HandPlant(p.GetTechType().ToString()) && !p.GetComponentInParent<Planter>());}
         static string At(Pickupable p)
         {
             Vector3 v=p.transform.position;
             return p.GetTechType()+":"+Mathf.RoundToInt(v.x*10)+":"+Mathf.RoundToInt(v.y*10)+":"+Mathf.RoundToInt(v.z*10);
         }
         static readonly System.Reflection.FieldInfo InventoryItemField = AccessTools.Field(typeof(Pickupable), "inventoryItem");
-        bool Loose(Pickupable p){return p!=null && p.gameObject.activeInHierarchy && InventoryItemField.GetValue(p)==null && !p.attached;}
+        bool Loose(Pickupable p){return p!=null && p.gameObject.activeInHierarchy && InventoryItemField.GetValue(p)==null && (!p.attached || p.isPickupable && HarvestLedger.HandPlant(p.GetTechType().ToString()) && !p.GetComponentInParent<Planter>());}
         string Key(Pickupable p){string k;if(anchors.TryGetValue(p,out k))return k;
             var uid=p.GetComponent<UniqueIdentifier>();return uid && dropKeys.TryGetValue(uid.Id,out k)?k:At(p); }
         public void Update()
@@ -67,7 +67,9 @@ namespace BelowZeroDive
                 if(deliveryDelayed)retryAwardAt=Time.realtimeSinceStartup+3;
             }
             if(confirmed){
-                var item=pending;pending=null;confirmed=false;Hide(requested);ticket="";requested="";
+                var item=pending;confirmed=false;
+                if(Supported(item) && SharedStation.Active!=null && SharedStation.Active.TakeClaimedMineral(requested,item))replicas.Remove(requested);
+                pending=null;Hide(requested);ticket="";requested="";
                 if(item && Loose(item))item.gameObject.SetActive(false);
                 Player.main.PlayGrab();
             }
@@ -106,6 +108,8 @@ namespace BelowZeroDive
         void Hide(string key)
         {
             Remember(key); Pickupable p;
+            PickPrefab plant;
+            if(handPlants.TryGetValue(key,out plant) && plant && !plant.GetPickedState())plant.SetPickedState(true);
             if(key.StartsWith("Fish.",StringComparison.Ordinal) && Wildlife.Active!=null){
                 p=Wildlife.Active.CatchTarget(key);if(p && p!=pending)p.gameObject.SetActive(false);
                 return;
@@ -115,7 +119,19 @@ namespace BelowZeroDive
         bool ReachableResource(string key,Vector3 diver){
             Pickupable item;
             if(key.StartsWith("Fish.",StringComparison.Ordinal)){var target=Wildlife.Active==null?null:Wildlife.Active.CatchTarget(key);return target && (target.transform.position-diver).sqrMagnitude<=36;}
-            if(ambiguous.Contains(key) || key.StartsWith("Rock",StringComparison.Ordinal) && !dropKeys.ContainsValue(key))return false;
+            if(key.StartsWith("Rock",StringComparison.Ordinal)){
+                int dot=key.IndexOf('.'), colon=key.IndexOf(':');
+                if(dot<5 || colon<=dot)return false;
+                string source=key.Substring(4,dot-4)+key.Substring(colon);
+                string kind;
+                if(!stones.TryGetValue(source,out kind) || StoneKey(source,kind)!=key)return false;
+                UniqueIdentifier drop;
+                if(UniqueIdentifier.TryGetIdentifier(StoneId(source),out drop) && drop && drop.gameObject.activeInHierarchy)
+                    return (drop.transform.position-diver).sqrMagnitude<=36;
+            }
+            PickPrefab plant;
+            if(handPlants.TryGetValue(key,out plant) && plant && !plant.GetPickedState())return (plant.transform.position-diver).sqrMagnitude<=36;
+            if(ambiguous.Contains(key))return false;
             if(loaded.TryGetValue(key,out item) && Loose(item))return (item.transform.position-diver).sqrMagnitude<=36;
             // Independent Steam slots stream different resource populations. In a distant cell
             // reserve the guest-observed mineral against the same permanent host ledger.
@@ -169,11 +185,14 @@ namespace BelowZeroDive
             if(ledger!=null)
             {
                 if(Commit(key,Guid.NewGuid().ToString("N"),link.Profile)){
-                    Remember(key);p.gameObject.SetActive(false);Player.main.PlayGrab();
+                    Remember(key);
+                    if(Supported(p) && SharedStation.Active.TakeClaimedMineral(key,p))replicas.Remove(key);
+                    else p.gameObject.SetActive(false);
+                    Player.main.PlayGrab();
                 }
                 return false;
             }
-            if(pending==null && link.Visible)
+            if(ticket=="" && link.Visible)
             {
                 pending=p; requested=key; ticket=Guid.NewGuid().ToString("N");
             }
@@ -181,7 +200,7 @@ namespace BelowZeroDive
         }
         string Outgoing()
         {
-            if(ledger==null)return cursor+";"+(pending==null?".":requested+"|"+ticket);
+            if(ledger==null)return cursor+";"+(ticket==""?".":requested+"|"+ticket);
             string entry=peerCursor>=0 && peerCursor<ledger.Entries.Count ? ledger.Entries[peerCursor]:".";
             return peerCursor+";"+entry+";"+reply;
         }

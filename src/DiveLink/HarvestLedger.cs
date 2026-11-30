@@ -41,18 +41,20 @@ namespace BelowZeroDive
         internal static bool ValidRecipient(string s){return ValidTicket(s) || (s!=null && s.StartsWith("B",StringComparison.Ordinal) && s.Length==33 && ValidTicket(s.Substring(1)));}
         public static bool ValidTicket(string s) { Guid id; return Guid.TryParseExact(s, "N", out id); }
         internal static readonly HashSet<string> OutcropTypes=new HashSet<string>(StringComparer.Ordinal){
-            "LimestoneChunk","SandstoneChunk","BasaltChunk","ShaleChunk","ObsidianChunk","CalciumChunk"
+            "LimestoneChunk","SandstoneChunk","BreakableLead","BreakableGold","BreakableSilver","BasaltChunk","ShaleChunk","ObsidianChunk","CalciumChunk"
         };
+        internal static bool HandPlant(string kind){return kind=="GenericRibbon" || kind=="GenericRibbonSeed" || kind=="KelpRootPustule";}
         public static string MineralName(string token){
+            if(token.StartsWith("Plant.",StringComparison.Ordinal))return HandPlant(token.Substring(6))?token.Substring(6):"";
             if(!token.StartsWith("Rock",StringComparison.Ordinal))return token;
             int dot=token.IndexOf('.');
-            return dot>4 && OutcropTypes.Contains(token.Substring(4,dot-4))?token.Substring(dot+1):"";
+            return dot>4 && !HandPlant(token.Substring(dot+1)) && OutcropTypes.Contains(token.Substring(4,dot-4))?token.Substring(dot+1):"";
         }
         public static bool ValidKey(string s)
         {
             string[] f = s.Split(':'); int n;
             if(f.Length==2 && f[0].StartsWith("Fish.",StringComparison.Ordinal)){Guid id;return ItemData.Fish(f[0].Substring(5)) && Guid.TryParseExact(f[1],"D",out id);}
-            if (f.Length != 4 || !minerals.Contains(MineralName(f[0]))) return false;
+            if (f.Length != 4 || !(minerals.Contains(MineralName(f[0])) || HandPlant(MineralName(f[0])))) return false;
             for(int i=1;i<4;i++) if (!int.TryParse(f[i], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out n) || Math.Abs((long)n)>1000000) return false;
             return true;
         }

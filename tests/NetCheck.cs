@@ -3,6 +3,11 @@ using BelowZeroDive;
 class NetCheck{
  static void Check(bool ok,string label){if(!ok)throw new Exception(label);Console.WriteLine(label);}
  static void Main(){
+ // Exercise the protocol on a private port even when the Steam host is running.
+ using(var probe=new System.Net.Sockets.UdpClient(0)){
+     int port=((System.Net.IPEndPoint)probe.Client.LocalEndPoint).Port;
+     typeof(DiveLink).GetField("port",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic).SetValue(null,port);
+ }
  var pos=new Position(0,0,0);
  using(var host=DiveLink.Host()){
  string oldKey=host.Code;string blocked=null;host.Admitted=id=>id!=blocked;int hits=0;host.Incoming=m=>hits++;
